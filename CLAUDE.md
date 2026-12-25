@@ -100,12 +100,17 @@ Current pin map. Since 2026-12-25 the user allows any pin to change when that be
 - **RTC (DS3231, I2C): SDA = GPIO 21, SCL = GPIO 14.** Chosen 2026-12-25. Call `Wire.begin(21, 14)`, because the Arduino-ESP32 default I2C pins (8 and 9) are the Y driver's STEP and DIR. Power the DS3231 from 3.3V so its I2C pull-ups go to 3.3V.
 - **Hall home sensors (DOUT, active low, `INPUT_PULLUP`): azimuth on GPIO 1, elevation on GPIO 2.** Chosen 2026-12-25. AOUT is not used (see Homing).
 - Avoid for new hardware: 0, 3, 45, 46 (strapping); 19, 20 (native USB); 26-32 (flash/PSRAM); 33-37 (octal flash/PSRAM boards); 43, 44 (UART0).
-- Still unassigned and outside that list: 38-42, 47, 48. 39-42 double as JTAG, and 38 or 48 drives the onboard RGB LED on some boards. Check against the actual board.
+- Still unassigned and outside that list: 38-42, 47 (48 drives this board's RGB LED). 39-42 double as JTAG.
 
 ## Hardware
 
 From the testing phase unless noted.
 
+- Controller board (photo checked 2026-12-25): Sixspan **S3-N16R8** module on a dev board with an AMS1117 3.3V regulator, RST and BOOT buttons, an RGB LED and **two USB-C ports**. One port is native USB (GPIO 19/20); the other goes through a CH343 USB-UART bridge to UART0 (GPIO 43/44, labelled TX/RX).
+  - Left header: 3V3, 3V3, RST, 4, 5, 6, 7, 15, 16, 17, 18, 8, 3, 46, 9, 10, 11, 12, 13, 14, 5Vin, GND.
+  - Right header: GND, TX, RX, 1, 2, 42, 41, 40, 39, 38, 37, 36, 35, 0, 45, 48, 47, 21, 20, 19, GND, GND.
+  - Every firmware pin is broken out and safe on this module. The firmware avoids 35-37 (octal PSRAM, although they are on the header), 0/3/45/46 (strapping), 19/20 (USB), 43/44 (UART0) and 48 (RGB LED).
+  - The serial console reads and writes on **both** USB-C ports (`Con` in `app.h`), so either cable position works with USB CDC On Boot enabled.
 - Controller: generic ESP32-S3-WROOM-1 **N16R8** clone (16 MB flash, 8 MB octal PSRAM), Arduino IDE. USB serial works at 115200. Octal PSRAM takes GPIO 35-37, which are already on the avoid list. The onboard RGB LED is usually on GPIO 48, sometimes 38; check before using either.
 - Motors: 17HS8401 NEMA 17, 1.8 deg/step. Second motor assumed to be the same model.
 - Drivers: two A4988 clones, VDD at 3.3V (not 5V), 12V VMOT recommended, all grounds common.
@@ -240,7 +245,7 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/login` (form `u`, `p`) | Check credentials and set the session cookie. |
-| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]`, `tgt[az,el]`. |
+| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]`, `tgt[az,el]`. |
 | `POST /api/cmd` (form field `c` = one command) | Runs through the shared parser. Returns `{ok,msg}`; `msg` includes the info lines. |
 | `GET /api/config` | All setting keys plus read-only info (lat, lon, sat, hdop, age, ssid, ip, clients, fw, up, heap). |
 
@@ -248,18 +253,20 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 
 **Main page** (top to bottom)
 
-1. Header: unit name, plus a settings (gear) button in the corner.
-2. Masthead: local time (ticks between polls, offset by `tz`) and date; GPS lock (LOCK or NO FIX, satellites, fix age). It turns orange with no fix.
+1. Header: unit name, plus a settings button in the corner (a solid square-toothed gear).
+2. Masthead: local time (ticks between polls, offset by `tz`) and date; GPS lock (LOCK or NO FIX, satellites, fix age) and **latitude and longitude** (marked "last" when the fix is lost). It turns orange with no fix.
 3. State band: big state word plus a short message, orange for manual, stopped, released or error.
 4. Mode switch: **01 Receiver** or **02 Mirror · manual**.
    - Receiver mode: the dial sets the receiver bearing (`target az`) and the slider its elevation (`target el`).
    - Mirror mode: the same controls move the mirror directly (`move az|el`). An overridden-tracking stripe shows, and the north no-go zone is hatched on the dial.
-5. Dial: 360 one-degree ticks (major every 10°, labels every 30°, N/E/S/W), orange needle = set point, black marker = mirror's actual azimuth, centre readout with a 16-point compass name. Drag, arrow keys, or −10/−1/+1/+10 buttons and a number box. It **sends on release only**, never while dragging.
-6. Elevation slider: −10..90° in receiver mode, −90..90° in mirror mode. Sends on release.
+5. Dial: 360 one-degree ticks (major every 10°, labels every 30°, N/E/S/W), orange needle = set point, black marker = mirror's actual azimuth, centre readout with a 16-point compass name. Drag, arrow keys, or −10/−1/+1/+10 buttons and a number box. It **sends on release only**, never while dragging. **Touch only counts inside the circle** (CSS `clip-path: circle(50%)` plus a radius check), so the page still scrolls from the square's corners.
+6. Elevation slider: −10..90° in receiver mode, −90..90° in mirror mode, with the same −10/−1/+1/+10 buttons and number box. Sends on release.
 7. Readout grid: sun az/alt, mirror az/el, time source, homed/drivers.
 8. **Home mirror** (big black button) and Start/Stop tracking.
 9. Last few command replies (log lines).
-10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP** (large, orange).
+10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error); **black** = stopped or idle (reads "Stopped" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
+
+**Haptics** (added 2026-12-25): every button and control taps; the dial and the elevation slider tick on **every 1° detent** (rate-limited to about 35/s). Patterns (lengthened 2026-12-25 because 6-12 ms pulses were not felt on the user's phone): tick 18 ms, tap 30 ms, release of a dial or slider 45 ms, Home/Track/Release 60 ms, STOP 90-50-90 ms, a command error 40-60-40-60-40 ms. Settings → System → "Test haptics" fires a pulse and says whether the browser supports vibration. Android uses the Vibration API. iPhones have no Vibration API, so the page toggles a hidden `<input switch>`, which gives the system tap on iOS 18 (one tap per event, no patterns). The settings panel has "Haptic feedback (this phone)", stored in the phone's localStorage.
 
 **Settings panel** (gear; full-screen overlay; groups numbered 01-07): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually), Motion, Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
 
@@ -267,7 +274,7 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 
 **Lightweight rules**
 
-- One file. Embedded build: about 24 KB of HTML, **8.7 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
+- One file. Embedded build: about 28 KB of HTML, **about 10 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
 - **After any change to `web/index.html`, run `python tools/build_web.py`.** It strips the `MOCK-BEGIN`..`MOCK-END` block, forces `MOCK=false` and regenerates `firmware/heliostat/web_page.h`. Never edit `web_page.h` by hand.
 - Polling stops when the tab is hidden. There is no websocket and no continuous streaming of dial moves.
 - The web server must never delay step pulses. Approved 2026-12-25: generate steps in hardware with **FastAccelStepper** (ESP32 MCPWM/RMT, which also gives acceleration ramps), and run an async web server (**ESPAsyncWebServer**, ESP32Async fork) whose handlers only queue commands or copy a status snapshot.
@@ -319,3 +326,6 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-25: First-boot defaults: web login CPS / cps505, hotspot CPS-505 / cps50555. RTClib approved for the DS3231. Unit ID set over serial (`unit.id`, default 01).
 - 2026-12-25: Git initialised and pushed to https://github.com/ISHRAQ6251/CPS-505 (main).
 - 2026-12-25: Firmware v0.1.0 written; compiles for ESP32-S3. Additions decided while implementing: equivalent-pose flip instead of stalling at the north no-go zone; re-home every morning after night parking; `home.width` defaults to 0 (check off until measured); `tz` defaults to 0; web commands sent as form field `c`.
+- 2026-12-25: Board photo checked: all firmware pins are broken out on the S3-N16R8 dev board and none is reserved. Serial console now mirrored on both USB-C ports (native USB and CH343 bridge).
+- 2026-12-25: Web UI: haptics on all controls with per-degree detents, elevation step buttons and number box, dial touch limited to the circle, gear icon, state-coloured STOP button, latitude/longitude in the GPS panel (`lat`/`lon` added to /api/status).
+- 2026-12-25: User reported no haptics and a STOP colour that did not hold on the real unit. Pulses lengthened, a Test haptics button added, STOP latches black on tap and whenever the state is STOPPED or IDLE.

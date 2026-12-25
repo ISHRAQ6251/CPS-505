@@ -1,5 +1,6 @@
 #include "motion.h"
 #include "settings.h"
+#include "app.h"
 
 static FastAccelStepperEngine engine;
 Axis axes[2];
@@ -34,7 +35,7 @@ void Axis::begin(uint8_t index) {
   pinMode(p.ms3, OUTPUT);
   s_ = engine.stepperConnectToPin(p.step);
   if (!s_) {
-    Serial.printf("ERR stepper %u could not be created\n", idx_);
+    Con.printf("ERR stepper %u could not be created\n", idx_);
     return;
   }
   s_->setEnablePin(p.en, true);  // LOW = enabled

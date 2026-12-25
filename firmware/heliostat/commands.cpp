@@ -317,9 +317,9 @@ void runCommand(const String& line, bool fromWeb, Reply& r) {
 }
 
 void printReply(const Reply& r) {
-  if (r.info.length()) Serial.print(r.info);
-  Serial.print(r.ok ? "OK " : "ERR ");
-  Serial.println(r.msg);
+  if (r.info.length()) Con.print(r.info);
+  Con.print(r.ok ? "OK " : "ERR ");
+  Con.println(r.msg);
 }
 
 void commandsTick() {
@@ -347,15 +347,17 @@ String statusJson() {
   float sa = 0, sl = 0, b, e;
   bool sv = sunNow(sa, sl);
   mirrorNow(b, e);
+  String lat = g.everFix ? String(g.lat, 6) : String("null");
+  String lon = g.everFix ? String(g.lon, 6) : String("null");
   char buf[768];
   snprintf(buf, sizeof buf,
            "{\"t\":%.0f,\"tz\":%g,\"gps\":{\"fix\":%d,\"sat\":%u,\"age\":%.1f},\"ts\":\"%s\",\"ta\":\"%s\","
            "\"st\":\"%s\",\"msg\":\"%s\",\"homed\":%d,\"en\":%d,\"sv\":%d,\"sun\":[%.2f,%.2f],"
-           "\"mir\":[%.2f,%.2f],\"tgt\":[%.1f,%.1f],\"unit\":\"%s\"}",
+           "\"mir\":[%.2f,%.2f],\"tgt\":[%.1f,%.1f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s}",
            tv ? u : 0.0, cfg.tz, g.fix, (unsigned)g.sats, g.ageS < 0 ? 0 : g.ageS, timeSourceName(cfg.timeSource),
            tv ? src : "NONE", stateName(ctrlState()), jsonEscape(ctrlMsg()).c_str(), homed[AZ] && homed[EL],
            axes[AZ].enabled() && axes[EL].enabled(), sv, sa, sl, b, e, cfg.tgtAz, cfg.tgtEl,
-           jsonEscape(cfg.unitId).c_str());
+           jsonEscape(cfg.unitId).c_str(), lat.c_str(), lon.c_str());
   return buf;
 }
 

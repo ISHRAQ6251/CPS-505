@@ -55,7 +55,7 @@ h2{font:italic 400 26px/1 var(--serif);letter-spacing:-.01em}
 .sh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 .sh .n{font:700 12px var(--mono);border:2px solid var(--i);padding:2px 5px;margin-right:8px;vertical-align:5px}
 #dial:focus{outline:none}#dial:focus-visible{outline:3px solid var(--a)}
-#dial{display:block;width:100%;max-width:400px;margin:4px auto 0;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+#dial{display:block;width:100%;max-width:400px;margin:4px auto 0;touch-action:none;clip-path:circle(50%);user-select:none;-webkit-user-select:none;cursor:grab}
 #dial .ring{fill:none;stroke:var(--i);stroke-width:3}
 #dial .t1{stroke:var(--i);stroke-width:1}
 #dial .t5{stroke:var(--i);stroke-width:1.6}
@@ -78,7 +78,7 @@ input[type=range]::-webkit-slider-runnable-track{height:12px;background:var(--p)
 input[type=range]::-moz-range-track{height:6px;background:var(--p);border:var(--b)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:40px;margin-top:-17px;background:var(--a);border:var(--b)}
 input[type=range]::-moz-range-thumb{width:20px;height:34px;background:var(--a);border:var(--b);border-radius:0}
-.scale{display:flex;justify-content:space-between;font-size:11px;color:var(--m)}
+.scale{display:flex;justify-content:space-between;font-size:11px;color:var(--m);margin-bottom:10px}
 output.big{font:400 38px/1 var(--serif);letter-spacing:-1px}
 .grid{display:grid;grid-template-columns:1fr 1fr;border-bottom:var(--b)}
 .grid .cell:nth-child(odd){border-left:0}
@@ -92,8 +92,13 @@ output.big{font:400 38px/1 var(--serif);letter-spacing:-1px}
 .log{padding:10px 14px 14px;font:12px/1.45 var(--mono);color:var(--m);min-height:62px;white-space:pre-wrap;word-break:break-word}
 .bar{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;display:grid;grid-template-columns:1fr 2fr;background:var(--p);border:var(--b);padding-bottom:env(safe-area-inset-bottom)}
 .bar button{border:0;padding:20px 8px;font-size:15px}
-.bar .stop{background:var(--a);color:#fff;border-left:var(--b);font-size:20px;letter-spacing:.14em}
-.bar .stop:active{background:var(--i)}
+.bar .stop{background:var(--a);color:#fff;border-left:var(--b);font-size:20px;letter-spacing:.14em;line-height:1.1}
+.bar .stop small{display:block;font:700 10px var(--mono);letter-spacing:.12em;margin-top:4px;opacity:.85}
+.bar .stop.held{background:var(--i);color:var(--p)}
+.bar .stop.off{background:var(--p);color:var(--m)}
+.bar .stop:active{filter:brightness(.8)}
+button{-webkit-tap-highlight-color:transparent}
+.ll{font:600 12px/1.3 var(--mono);letter-spacing:.02em}
 
 /* settings */
 .panel{position:fixed;inset:0;max-width:560px;margin:0 auto;background:var(--p);border-left:var(--b);border-right:var(--b);overflow-y:auto;z-index:5;-webkit-overflow-scrolling:touch}
@@ -137,12 +142,12 @@ output.big{font:400 38px/1 var(--serif);letter-spacing:-1px}
 <main id="app" hidden>
   <header class="top">
     <div class="brand"><span class="lbl" id="unit">Unit 01</span><b>Heliostat</b></div>
-    <button class="icon" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3.2"/><path d="M12 1.8v3.4M12 18.8v3.4M1.8 12h3.4M18.8 12h3.4M4.8 4.8l2.4 2.4M16.8 16.8l2.4 2.4M4.8 19.2l2.4-2.4M16.8 7.2l2.4-2.4"/></svg></button>
+    <button class="icon" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M9.97 3.85L10.34 0.92L13.66 0.92L14.03 3.85L16.33 4.80L18.66 3.00L21.00 5.34L19.20 7.67L20.15 9.97L23.08 10.34L23.08 13.66L20.15 14.03L19.20 16.33L21.00 18.66L18.66 21.00L16.33 19.20L14.03 20.15L13.66 23.08L10.34 23.08L9.97 20.15L7.67 19.20L5.34 21.00L3.00 18.66L4.80 16.33L3.85 14.03L0.92 13.66L0.92 10.34L3.85 9.97L4.80 7.67L3.00 5.34L5.34 3.00L7.67 4.80ZM15.7 12A3.7 3.7 0 1 0 8.3 12A3.7 3.7 0 1 0 15.7 12Z"/></svg></button>
   </header>
 
   <div class="mast">
     <div class="cell"><span class="lbl" id="tzl">Local time</span><div class="big" id="clock">--:--:--</div><span class="lbl" id="date">----</span></div>
-    <div class="cell" id="gpsc"><span class="lbl">GPS</span><div class="big" id="gps">----</div><span class="lbl" id="gpsd">&nbsp;</span></div>
+    <div class="cell" id="gpsc"><span class="lbl">GPS</span><div class="big" id="gps">----</div><span class="lbl" id="gpsd">&nbsp;</span><span class="ll" id="gpsll">&ndash;</span></div>
   </div>
 
   <div class="band" id="band"><b id="st">Connecting</b><span class="lbl" id="stm"></span></div>
@@ -157,10 +162,10 @@ output.big{font:400 38px/1 var(--serif);letter-spacing:-1px}
     <div class="sh"><h2><span class="n" id="n1">A</span><span id="azT">Receiver bearing</span></h2></div>
     <svg id="dial" viewBox="0 0 320 320" role="slider" aria-label="Azimuth" tabindex="0"></svg>
     <div class="leg lbl"><span><i style="background:var(--a)"></i>Set point</span><span><i style="background:var(--i)"></i>Mirror now</span><span id="fzl" hidden><i style="background:repeating-linear-gradient(45deg,var(--a) 0 2px,transparent 2px 4px)"></i>No-go</span></div>
-    <div class="fine">
-      <button data-d="-10">&minus;10</button><button data-d="-1">&minus;1</button>
+    <div class="fine" id="azF">
+      <button data-d="-10" data-h="tick">&minus;10</button><button data-d="-1" data-h="tick">&minus;1</button>
       <input id="azIn" type="number" inputmode="numeric" min="0" max="359" aria-label="Azimuth degrees">
-      <button data-d="1">+1</button><button data-d="10">+10</button>
+      <button data-d="1" data-h="tick">+1</button><button data-d="10" data-h="tick">+10</button>
     </div>
   </section>
 
@@ -168,6 +173,11 @@ output.big{font:400 38px/1 var(--serif);letter-spacing:-1px}
     <div class="sh"><h2><span class="n">B</span><span id="elT">Receiver elevation</span></h2><output class="big" id="elO">0&deg;</output></div>
     <input id="el" type="range" min="-10" max="90" step="1" aria-label="Elevation">
     <div class="scale mono" id="elS"></div>
+    <div class="fine" id="elF">
+      <button data-d="-10" data-h="tick">&minus;10</button><button data-d="-1" data-h="tick">&minus;1</button>
+      <input id="elIn" type="number" inputmode="numeric" min="-90" max="90" aria-label="Elevation degrees">
+      <button data-d="1" data-h="tick">+1</button><button data-d="10" data-h="tick">+10</button>
+    </div>
   </section>
 
   <section class="grid">
@@ -178,15 +188,15 @@ output.big{font:400 38px/1 var(--serif);letter-spacing:-1px}
   </section>
 
   <section class="acts">
-    <button class="home" id="home">Home mirror <span>&#8634;</span></button>
-    <button class="trk" id="trk">Start tracking</button>
+    <button class="home" id="home" data-h="firm">Home mirror <span>&#8634;</span></button>
+    <button class="trk" id="trk" data-h="firm">Start tracking</button>
   </section>
 
   <div class="log" id="log"></div>
 
   <footer class="bar">
-    <button id="rel">Release</button>
-    <button id="stop" class="stop">&#9632; Stop</button>
+    <button id="rel" data-h="firm">Release</button>
+    <button id="stop" class="stop" data-h="stop">&#9632; Stop</button>
   </footer>
 </main>
 
@@ -211,10 +221,32 @@ async function api(path,body){
 }
 async function cmd(c){
   log("> "+c);
-  try{const r=await api("/api/cmd",new URLSearchParams({c}));log((r.ok?"OK ":"ERR ")+(r.msg||""));poll();return r}
+  try{const r=await api("/api/cmd",new URLSearchParams({c}));if(!r.ok)hap("err");log((r.ok?"OK ":"ERR ")+(r.msg||""));poll();return r}
   catch(e){log("ERR no connection")}
 }
 const L=[];function log(t){L.push(t);if(L.length>4)L.shift();$("#log").textContent=L.join("\n")}
+
+/* ---------- haptics ----------
+   Android: Vibration API. iOS (17.4+/18, no Vibration API): toggling a hidden
+   <input switch> produces the system tap. Detent ticks are rate-limited. */
+const HAP={tick:18,tap:30,set:45,firm:60,stop:[90,50,90],err:[40,60,40,60,40]};
+let hapOn=true,hapLast=0,iosSw=null;
+try{hapOn=localStorage.getItem("hap")!=="0"}catch(x){}
+function hap(kind){
+  if(!hapOn)return;
+  const now=performance.now();
+  if(kind==="tick"&&now-hapLast<40)return;
+  hapLast=now;
+  const p=HAP[kind]||12;
+  if(typeof navigator.vibrate==="function"){try{if(navigator.vibrate(p))return}catch(x){}}
+  if(!iosSw){iosSw=document.createElement("label");iosSw.setAttribute("aria-hidden","true");
+    iosSw.style.cssText="position:fixed;left:-99px;opacity:0;pointer-events:none";
+    iosSw.innerHTML='<input type="checkbox" switch tabindex="-1">';document.body.appendChild(iosSw)}
+  iosSw.click();
+}
+// Every button and form control gives a tap unless it sets its own pattern (data-h).
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.closest("#dial"))hap(b.dataset.h||"tap")},true);
+document.addEventListener("change",e=>{if(e.target.matches("select,#set input[type=number]"))hap("tap")},true);
 
 /* ---------- login ---------- */
 function showLogin(){live=false;$("#app").hidden=true;$("#set").hidden=true;$("#login").hidden=false}
@@ -257,20 +289,30 @@ function drawAz(v){
   $("#dial").setAttribute("aria-valuenow",v);
   if(document.activeElement!==$("#azIn"))$("#azIn").value=v;
 }
-function setAz(v,send){azV=clampAz(v);drawAz(azV);if(send){hold=Date.now()+4000;cmd(`${mode==="R"?"target":"move"} az ${azV}`)}}
+function setAz(v,send){const p=azV;azV=clampAz(v);if(azV!==p&&(drag||send))hap("tick");drawAz(azV);if(send){hold=Date.now()+4000;cmd(`${mode==="R"?"target":"move"} az ${azV}`)}}
 function ptAz(e){const r=$("#dial").getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2;return Math.atan2(dx,-dy)/D2R}
 const dl=$("#dial");
-dl.onpointerdown=e=>{drag=true;dl.setPointerCapture(e.pointerId);setAz(ptAz(e))};
+function inDial(e){const r=dl.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2;return Math.hypot(dx,dy)<=r.width/2}
+dl.onpointerdown=e=>{if(!inDial(e))return;e.preventDefault();drag=true;dl.setPointerCapture(e.pointerId);hap("tap");setAz(ptAz(e))};
 dl.onpointermove=e=>{if(drag)setAz(ptAz(e))};
-dl.onpointerup=dl.onpointercancel=e=>{if(drag){drag=false;setAz(azV,true)}};
+dl.onpointerup=dl.onpointercancel=e=>{if(drag){drag=false;hap("set");setAz(azV,true)}};
 dl.onkeydown=e=>{const k={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];if(k){e.preventDefault();setAz(azV+k*(e.shiftKey?10:1),true)}};
-document.querySelectorAll(".fine button").forEach(b=>b.onclick=()=>setAz(azV+ +b.dataset.d,true));
+document.querySelectorAll("#azF button").forEach(b=>b.onclick=()=>setAz(azV+ +b.dataset.d,true));
 $("#azIn").onchange=e=>setAz(+e.target.value,true);
 
 /* ---------- elevation ---------- */
 const el=$("#el");
-el.oninput=()=>{elV=+el.value;$("#elO").textContent=elV+"\u00b0";hold=Date.now()+4000};
-el.onchange=()=>cmd(`${mode==="R"?"target":"move"} el ${elV}`);
+function drawEl(v){el.value=v;$("#elO").textContent=v+"\u00b0";if(document.activeElement!==$("#elIn"))$("#elIn").value=v}
+function setEl(v,send){
+  v=Math.round(Math.min(+el.max,Math.max(+el.min,v)));
+  if(v!==elV&&send!=="silent")hap("tick");
+  elV=v;drawEl(v);hold=Date.now()+4000;
+  if(send===true)cmd(`${mode==="R"?"target":"move"} el ${elV}`);
+}
+el.oninput=()=>setEl(+el.value);
+el.onchange=()=>{hap("set");setEl(+el.value,true)};
+document.querySelectorAll("#elF button").forEach(b=>b.onclick=()=>setEl(elV+ +b.dataset.d,true));
+$("#elIn").onchange=e=>setEl(+e.target.value,true);
 function scale(){const a=+el.min,b=+el.max,s=[];for(let i=0;i<5;i++)s.push(`<span>${Math.round(a+(b-a)*i/4)}\u00b0</span>`);$("#elS").innerHTML=s.join("")}
 
 /* ---------- mode ---------- */
@@ -292,13 +334,19 @@ const f1=x=>(+x).toFixed(1);
 function sync(force){
   if(!S||drag||(!force&&Date.now()<hold))return;
   const v=mode==="R"?S.tgt:S.mir;
-  setAz(v[0]);elV=Math.round(v[1]);el.value=elV;$("#elO").textContent=elV+"\u00b0";
+  setAz(v[0]);setEl(v[1],"silent");
 }
 function render(){
   const g=S.gps;
   $("#gps").textContent=g.fix?"\u25cf LOCK":"NO FIX";
   $("#gpsd").textContent=g.fix?`${g.sat} sat \u00b7 ${f1(g.age)} s`:`${g.sat} sat \u00b7 searching`;
   $("#gpsc").classList.toggle("alarm",!g.fix);
+  const dm=(v,p,n)=>`${Math.abs(v).toFixed(5)}\u00b0${v<0?n:p}`;
+  $("#gpsll").innerHTML=S.lat==null?"no position yet":`${dm(S.lat,"N","S")}<br>${dm(S.lon,"E","W")}${g.fix?"":" (last)"}`;
+  // STOP button follows the controller: orange = can move, black = holding, pale = motors off.
+  const sb=$("#stop"),held=/IDLE|STOPPED/.test(S.st),off=!held&&(!S.en||S.st==="RELEASED");
+  sb.classList.toggle("off",off);sb.classList.toggle("held",held);
+  sb.innerHTML=`\u25a0 ${S.st==="STOPPED"?"Stopped":"Stop"}<small>${!S.en?"motors off":held?"holding":S.st.toLowerCase()}</small>`;
   $("#st").textContent=S.st[0]+S.st.slice(1).toLowerCase();
   $("#stm").textContent=S.msg||"";
   $("#band").classList.toggle("warn",/MANUAL|RELEASED|ERROR|STOPPED/.test(S.st));
@@ -331,7 +379,7 @@ setInterval(tick,500);
 /* ---------- buttons ---------- */
 $("#home").onclick=()=>cmd("home");
 $("#trk").onclick=()=>cmd(/Stop/.test($("#trk").textContent)?"track stop":"track start");
-$("#stop").onclick=()=>cmd("stop");
+$("#stop").onclick=()=>{const b=$("#stop");b.classList.remove("off");b.classList.add("held");b.innerHTML="\u25a0 Stopped<small>holding</small>";cmd("stop")};
 $("#rel").onclick=()=>{if(confirm("Release both motors? The axes will turn freely and must be homed again."))cmd("release")};
 
 /* ---------- settings ---------- */
@@ -343,12 +391,12 @@ const SCH=[
 ["Homing",[["home.seek","Seek speed","n","rpm",1,60],["home.cross","Crossing speed","n","rpm",0.5,20],["home.limit","Search limit","n","\u00b0",10,370],["home.width","Expected magnet width (0 = no check)","n","\u00b0",0,30],["home.tol","Width tolerance","n","%",5,100],["home.boot","Home after boot","b"],["width.el","Measured width, elevation","r"],["width.az","Measured width, azimuth","r"]]],
 ["Location",[["lat","Latitude","r"],["lon","Longitude","r"],["sat","Satellites","r"],["hdop","HDOP","r"],["age","Fix age","r"]]],
 ["Network",[["ssid","Hotspot name","r"],["ip","Address","r"],["clients","Connected devices","r"],["","Hotspot and web login details can only be changed over USB serial.","x"]]],
-["System",[["unit.id","Unit ID","r"],["fw","Firmware","r"],["up","Uptime","r"],["heap","Free memory","r"],["reboot","Reboot controller","a"]]]
+["System",[["ui.haptics","Haptic feedback (this phone)","b"],["ui.haptest","Test haptics","a"],["unit.id","Unit ID","r"],["fw","Firmware","r"],["up","Uptime","r"],["heap","Free memory","r"],["reboot","Reboot controller","a"]]]
 ];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function buildSet(){
   $("#sf").innerHTML=SCH.map(([h,rows],i)=>`<section class="grp"><h3><span class="n">${p2(i+1)}</span>${h}</h3>`+rows.map(([k,l,t,u,a,b])=>{
-    const v=CF[k]??"";
+    const v=k==="ui.haptics"?(hapOn?1:0):CF[k]??"";
     if(t==="x")return`<p class="note">${esc(l)}</p>`;
     if(t==="a")return`<div class="row"><label>${esc(l)}</label><button data-a="${k}">Run</button></div>`;
     if(t==="t")return`<div class="row st"><label>${esc(l)}</label><div class="dt"><input type="datetime-local" step="1" id="rtcIn"><button data-a="rtc set">Set</button></div></div>`;
@@ -361,6 +409,8 @@ function buildSet(){
 $("#sf").onchange=e=>{const k=e.target.dataset.k;if(k)setKey(k,e.target.value)};
 $("#sf").onclick=e=>{
   const t=e.target,k=t.dataset.k,a=t.dataset.a;
+  if(a==="ui.haptest"){const ok=typeof navigator.vibrate==="function",was=hapOn;hapOn=true;hapLast=0;hap("stop");hapOn=was;alert(ok?"Vibration API available. If you felt nothing, check the phone's vibration / touch-feedback setting and that battery saver or Do Not Disturb is off.":/iPhone|iPad|Mac/.test(navigator.userAgent)?"iPhone/iPad: web pages cannot vibrate; only a light system tap on iOS 18 or newer, if System Haptics is on.":"This browser does not support vibration. Use Chrome or Samsung Internet on Android.");return}
+  if(k==="ui.haptics"){hapOn=!t.classList.contains("on");try{localStorage.setItem("hap",hapOn?"1":"0")}catch(x){}hap("tap");return buildSet()}
   if(k&&t.classList.contains("tog"))return setKey(k,t.classList.contains("on")?0:1);
   if(!a)return;
   if(a==="reboot"&&!confirm("Reboot the controller? Motors stop and must be homed again."))return;
@@ -397,7 +447,7 @@ function mock(path,body){
     if(mk.st==="TRACKING"&&sun[1]<lim)mk.st="NIGHT";
     if(mk.st==="NIGHT"&&sun[1]>lim+c["track.hyst"])mk.st="TRACKING";
     const mir=mk.st==="TRACKING"?bisect(sun,mk.tgt):/HOMING|NIGHT/.test(mk.st)?[0,0]:mk.man;
-    return Promise.resolve({t,tz:c.tz,sv:1,unit:c["unit.id"],gps:{fix:1,sat:9,age:0.6},ts:c["time.source"],ta:"GPS",st:mk.st,
+    return Promise.resolve({t,tz:c.tz,sv:1,unit:c["unit.id"],lat:23.5,lon:90.0,gps:{fix:1,sat:9,age:0.6},ts:c["time.source"],ta:"GPS",st:mk.st,
       msg:{TRACKING:`every ${c["track.interval"]} s`,NIGHT:"sun below limit",HOMING:"finding magnet",MANUAL:"tracking overridden",RELEASED:"axes free \u00b7 home needed"}[mk.st]||"",
       homed:mk.homed,en:mk.en,sun,mir,tgt:mk.tgt});
   }

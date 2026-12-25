@@ -2,6 +2,7 @@
 #include <TinyGPSPlus.h>
 #include <Wire.h>
 #include <RTClib.h>
+#include "app.h"
 #include "config.h"
 #include "settings.h"
 
@@ -137,7 +138,7 @@ void timeBegin() {
 void timeTick() {
   while (gpsSerial.available()) {
     char c = gpsSerial.read();
-    if (gpsRawEcho) Serial.write(c);
+    if (gpsRawEcho) Con.write((uint8_t)c);
     gps.encode(c);
   }
 
@@ -161,7 +162,7 @@ void timeTick() {
   // RTC update "on every lock": on each transition from no lock to lock.
   if (locked && !lockPrev && cfg.rtcAuto && rtcOk) {
     String m;
-    if (rtcSyncFromGps(m)) Serial.println("INFO " + m + " (auto, new GPS lock)");
+    if (rtcSyncFromGps(m)) Con.println("INFO " + m + " (auto, new GPS lock)");
   }
   lockPrev = locked;
 
