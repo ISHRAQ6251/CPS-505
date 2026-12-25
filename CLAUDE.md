@@ -245,7 +245,7 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/login` (form `u`, `p`) | Check credentials and set the session cookie. |
-| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]`, `tgt[az,el]`. |
+| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]`, `tgt[az,el]`, `mv` (1 while either motor is moving; the page then polls every 250 ms). |
 | `POST /api/cmd` (form field `c` = one command) | Runs through the shared parser. Returns `{ok,msg}`; `msg` includes the info lines. |
 | `GET /api/config` | All setting keys plus read-only info (lat, lon, sat, hdop, age, ssid, ip, clients, fw, up, heap). |
 
@@ -254,8 +254,9 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 **Main page** (top to bottom)
 
 1. Header: unit name, plus a settings button in the corner (a solid square-toothed gear).
-2. Masthead: local time (ticks between polls, offset by `tz`) and date; GPS lock (LOCK or NO FIX, satellites, fix age) and **latitude and longitude** (marked "last" when the fix is lost). It turns orange with no fix.
+2. Masthead: local time in 12-hour `h:MM:SS AM/PM` (ticks between polls, offset by `tz`) and date; GPS lock (LOCK or NO FIX, satellites, fix age) and **latitude and longitude** (marked "last" when the fix is lost). It turns orange with no fix.
 3. State band: big state word plus a short message, orange for manual, stopped, released or error.
+   - **Live position** (added 2026-12-25): the mirror's current azimuth and elevation in large numerals, with the compass name, upright/tilted, and moving (orange) / holding / motors off / not homed. Polled every 1 s, every 250 ms while a motor moves.
 4. Mode switch: **01 Receiver** or **02 Mirror · manual**.
    - Receiver mode: the dial sets the receiver bearing (`target az`) and the slider its elevation (`target el`).
    - Mirror mode: the same controls move the mirror directly (`move az|el`). An overridden-tracking stripe shows, and the north no-go zone is hatched on the dial.
@@ -264,11 +265,11 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 7. Readout grid: sun az/alt, mirror az/el, time source, homed/drivers.
 8. **Home mirror** (big black button) and Start/Stop tracking.
 9. Last few command replies (log lines).
-10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error); **black** = stopped or idle (reads "Stopped" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
+10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error) or a motor is moving; **black** = stopped or idle (reads "Stopped" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
 
 **Haptics** (added 2026-12-25): every button and control taps; the dial and the elevation slider tick on **every 1° detent** (rate-limited to about 35/s). Patterns (lengthened 2026-12-25 because 6-12 ms pulses were not felt on the user's phone): tick 18 ms, tap 30 ms, release of a dial or slider 45 ms, Home/Track/Release 60 ms, STOP 90-50-90 ms, a command error 40-60-40-60-40 ms. Settings → System → "Test haptics" fires a pulse and says whether the browser supports vibration. Android uses the Vibration API. iPhones have no Vibration API, so the page toggles a hidden `<input switch>`, which gives the system tap on iOS 18 (one tap per event, no patterns). The settings panel has "Haptic feedback (this phone)", stored in the phone's localStorage.
 
-**Settings panel** (gear; full-screen overlay; groups numbered 01-07): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually), Motion, Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
+**Settings panel** (gear; full-screen overlay; groups numbered 01-07): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually as 24-hour UTC text `YYYY-MM-DD HH:MM:SS`), Motion, Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
 
 **Design language: editorial brutalism.** Paper `#f1efe8`, ink `#111`, one accent, signal orange `#ff3d00`, reserved for STOP, the set point, alarms and manual override. 3px black rules, no rounded corners, no shadows, no gradients except the warning hatch. Fonts: system serif (italic for headings, big numerals), system monospace for data and labels (uppercase, letter-spaced), system sans for body text. Light theme only, for readability in sunlight. Mobile first, max width 560px.
 
@@ -329,3 +330,5 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-25: Board photo checked: all firmware pins are broken out on the S3-N16R8 dev board and none is reserved. Serial console now mirrored on both USB-C ports (native USB and CH343 bridge).
 - 2026-12-25: Web UI: haptics on all controls with per-degree detents, elevation step buttons and number box, dial touch limited to the circle, gear icon, state-coloured STOP button, latitude/longitude in the GPS panel (`lat`/`lon` added to /api/status).
 - 2026-12-25: User reported no haptics and a STOP colour that did not hold on the real unit. Pulses lengthened, a Test haptics button added, STOP latches black on tap and whenever the state is STOPPED or IDLE.
+- 2026-12-25: Web UI: live azimuth/elevation section, `mv` motion flag in /api/status (STOP turns orange while a motor moves), manual RTC entry changed to a 24-hour text field. The clock was already 24-hour.
+- 2026-12-25: Main clock switched to 12-hour with AM/PM at the user's request. The manual RTC entry stays 24-hour UTC.

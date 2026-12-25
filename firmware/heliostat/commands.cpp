@@ -353,11 +353,12 @@ String statusJson() {
   snprintf(buf, sizeof buf,
            "{\"t\":%.0f,\"tz\":%g,\"gps\":{\"fix\":%d,\"sat\":%u,\"age\":%.1f},\"ts\":\"%s\",\"ta\":\"%s\","
            "\"st\":\"%s\",\"msg\":\"%s\",\"homed\":%d,\"en\":%d,\"sv\":%d,\"sun\":[%.2f,%.2f],"
-           "\"mir\":[%.2f,%.2f],\"tgt\":[%.1f,%.1f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s}",
+           "\"mir\":[%.2f,%.2f],\"tgt\":[%.1f,%.1f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s,\"mv\":%d}",
            tv ? u : 0.0, cfg.tz, g.fix, (unsigned)g.sats, g.ageS < 0 ? 0 : g.ageS, timeSourceName(cfg.timeSource),
            tv ? src : "NONE", stateName(ctrlState()), jsonEscape(ctrlMsg()).c_str(), homed[AZ] && homed[EL],
            axes[AZ].enabled() && axes[EL].enabled(), sv, sa, sl, b, e, cfg.tgtAz, cfg.tgtEl,
-           jsonEscape(cfg.unitId).c_str(), lat.c_str(), lon.c_str());
+           jsonEscape(cfg.unitId).c_str(), lat.c_str(), lon.c_str(),
+           axes[AZ].running() || axes[EL].running());
   return buf;
 }
 

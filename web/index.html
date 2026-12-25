@@ -47,6 +47,10 @@ h2{font:italic 400 26px/1 var(--serif);letter-spacing:-.01em}
 .band b{font:italic 400 30px/1 var(--serif);letter-spacing:-.01em}
 .band .lbl{color:#bdb9b0;text-align:right}
 .band.warn{background:var(--a);color:#fff}.band.warn .lbl{color:#fff}
+.ap{font-size:.5em;margin-left:5px;letter-spacing:.04em}
+.pos{display:grid;grid-template-columns:1fr 1fr;border-bottom:var(--b)}
+.pos b{font:400 46px/1 var(--serif);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.pos .lbl.mv{color:var(--a)}
 .seg{display:grid;grid-template-columns:1fr 1fr}
 .seg button{border:0;border-bottom:var(--b);padding:15px 6px}
 .seg button+button{border-left:var(--b)}
@@ -151,6 +155,11 @@ button{-webkit-tap-highlight-color:transparent}
   </div>
 
   <div class="band" id="band"><b id="st">Connecting</b><span class="lbl" id="stm"></span></div>
+
+  <section class="pos" aria-live="off">
+    <div class="cell"><span class="lbl">Azimuth &middot; live</span><b id="pAz">&ndash;</b><span class="lbl" id="pAzN">&nbsp;</span></div>
+    <div class="cell"><span class="lbl">Elevation &middot; live</span><b id="pEl">&ndash;</b><span class="lbl" id="pElN">&nbsp;</span></div>
+  </section>
 
   <nav class="seg">
     <button id="mR" class="on">01 Receiver</button>
@@ -344,7 +353,7 @@ function render(){
   const dm=(v,p,n)=>`${Math.abs(v).toFixed(5)}\u00b0${v<0?n:p}`;
   $("#gpsll").innerHTML=S.lat==null?"no position yet":`${dm(S.lat,"N","S")}<br>${dm(S.lon,"E","W")}${g.fix?"":" (last)"}`;
   // STOP button follows the controller: orange = can move, black = holding, pale = motors off.
-  const sb=$("#stop"),held=/IDLE|STOPPED/.test(S.st),off=!held&&(!S.en||S.st==="RELEASED");
+  const sb=$("#stop"),held=!S.mv&&/IDLE|STOPPED/.test(S.st),off=!S.mv&&!held&&(!S.en||S.st==="RELEASED");
   sb.classList.toggle("off",off);sb.classList.toggle("held",held);
   sb.innerHTML=`\u25a0 ${S.st==="STOPPED"?"Stopped":"Stop"}<small>${!S.en?"motors off":held?"holding":S.st.toLowerCase()}</small>`;
   $("#st").textContent=S.st[0]+S.st.slice(1).toLowerCase();
@@ -353,6 +362,15 @@ function render(){
   $("#vSun").textContent=S.sv?`${f1(S.sun[0])}\u00b0 / ${f1(S.sun[1])}\u00b0`:"no time/fix";
   if(S.unit)$("#unit").textContent="Unit "+S.unit;
   $("#vMir").textContent=`${f1(S.mir[0])}\u00b0 / ${f1(S.mir[1])}\u00b0`;
+  { // live mirror position
+    const known=S.homed||S.st==="MANUAL"||S.st==="TRACKING",mv=!!S.mv,
+      sub=mv?"\u25b6 moving":!S.en?"motors off":!known?"not homed":"holding";
+    $("#pAz").textContent=known?f1(S.mir[0])+"\u00b0":"\u2013";
+    $("#pEl").textContent=known?f1(S.mir[1])+"\u00b0":"\u2013";
+    $("#pAzN").textContent=(known?DIRS[Math.round(((S.mir[0]%360)+360)%360/22.5)%16]+" \u00b7 ":"")+sub;
+    $("#pElN").textContent=(known?(Math.abs(S.mir[1])<0.5?"upright":S.mir[1]>0?"tilted up":"tilted down")+" \u00b7 ":"")+sub;
+    $("#pAzN").classList.toggle("mv",mv);$("#pElN").classList.toggle("mv",mv);
+  }
   $("#vTs").textContent=`${S.ts.toUpperCase()} \u2192 ${S.ta}`;
   $("#vHm").textContent=`${S.homed?"Yes":"No"} / ${S.en?"On":"Off"}`;
   $("#trk").textContent=S.st==="TRACKING"||S.st==="NIGHT"?"Stop tracking":"Start tracking";
@@ -369,11 +387,13 @@ function tick(){
   if(!S)return;
   if(!S.t){$("#clock").textContent="--:--:--";$("#date").textContent="no valid time";return}
   const d=new Date((Date.now()/1000+off+S.tz*3600)*1000);
-  $("#clock").textContent=`${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`;
+  const h=d.getUTCHours();
+  $("#clock").innerHTML=`${h%12||12}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}<small class="ap">${h<12?"AM":"PM"}</small>`;
   $("#date").textContent=`${d.getUTCFullYear()}-${p2(d.getUTCMonth()+1)}-${p2(d.getUTCDate())}`;
   $("#tzl").textContent=`Local time \u00b7 UTC${S.tz>=0?"+":""}${S.tz}`;
 }
-setInterval(()=>{if(live&&!document.hidden)poll()},1000);
+// Poll every second, and every 250 ms while a motor is moving so the live angles keep up.
+(function pl(){if(live&&!document.hidden)poll();setTimeout(pl,S&&S.mv?250:1000)})();
 setInterval(tick,500);
 
 /* ---------- buttons ---------- */
@@ -399,7 +419,7 @@ function buildSet(){
     const v=k==="ui.haptics"?(hapOn?1:0):CF[k]??"";
     if(t==="x")return`<p class="note">${esc(l)}</p>`;
     if(t==="a")return`<div class="row"><label>${esc(l)}</label><button data-a="${k}">Run</button></div>`;
-    if(t==="t")return`<div class="row st"><label>${esc(l)}</label><div class="dt"><input type="datetime-local" step="1" id="rtcIn"><button data-a="rtc set">Set</button></div></div>`;
+    if(t==="t")return`<div class="row st"><label>${esc(l)}</label><div class="dt"><input type="text" id="rtcIn" inputmode="numeric" placeholder="YYYY-MM-DD HH:MM:SS" maxlength="19" spellcheck="false" autocomplete="off"><button data-a="rtc set">Set</button></div></div>`;
     if(t==="r")return`<div class="row"><label>${esc(l)}</label><span class="ro">${esc(v||"\u2013")}</span></div>`;
     if(t==="b")return`<div class="row"><label>${esc(l)}</label><button class="tog${+v?" on":""}" data-k="${k}">${+v?"On":"Off"}</button></div>`;
     if(t==="s")return`<div class="row"><label>${esc(l)}</label><select data-k="${k}">${u.map(o=>`<option${o==v?" selected":""}>${o}</option>`).join("")}</select></div>`;
@@ -415,7 +435,7 @@ $("#sf").onclick=e=>{
   if(!a)return;
   if(a==="reboot"&&!confirm("Reboot the controller? Motors stop and must be homed again."))return;
   if(a==="rtc phone"){const s=new Date().toISOString();return cmd(`rtc set ${s.slice(0,10)} ${s.slice(11,19)}`)}
-  if(a==="rtc set"){const v=$("#rtcIn").value;if(!v)return log("ERR pick a date and time first");return cmd(`rtc set ${v.slice(0,10)} ${(v.slice(11)+":00").slice(0,8)}`)}
+  if(a==="rtc set"){const m=$("#rtcIn").value.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/);if(!m||+m[4]>23)return log("ERR use 24-hour UTC: YYYY-MM-DD HH:MM:SS");return cmd(`rtc set ${m[1]}-${p2(m[2])}-${p2(m[3])} ${p2(m[4])}:${m[5]}:${m[6]||"00"}`)}
   cmd(a);
 };
 async function setKey(k,v){const r=await cmd(`set ${k} ${v}`);await loadCfg()}
@@ -446,10 +466,13 @@ function mock(path,body){
     const lim=c["track.minalt"];
     if(mk.st==="TRACKING"&&sun[1]<lim)mk.st="NIGHT";
     if(mk.st==="NIGHT"&&sun[1]>lim+c["track.hyst"])mk.st="TRACKING";
-    const mir=mk.st==="TRACKING"?bisect(sun,mk.tgt):/HOMING|NIGHT/.test(mk.st)?[0,0]:mk.man;
+    const goal=mk.st==="TRACKING"?bisect(sun,mk.tgt):/HOMING|NIGHT/.test(mk.st)?[0,0]:mk.man;
+    mk.pos=mk.pos||[0,0];let mv=0;
+    if(mk.st!=="STOPPED"&&mk.st!=="RELEASED")for(const i of[0,1]){const d=goal[i]-mk.pos[i];if(Math.abs(d)>0.05){mv=1;mk.pos[i]+=Math.sign(d)*Math.min(Math.abs(d),2)}}
+    const mir=[...mk.pos];
     return Promise.resolve({t,tz:c.tz,sv:1,unit:c["unit.id"],lat:23.5,lon:90.0,gps:{fix:1,sat:9,age:0.6},ts:c["time.source"],ta:"GPS",st:mk.st,
       msg:{TRACKING:`every ${c["track.interval"]} s`,NIGHT:"sun below limit",HOMING:"finding magnet",MANUAL:"tracking overridden",RELEASED:"axes free \u00b7 home needed"}[mk.st]||"",
-      homed:mk.homed,en:mk.en,sun,mir,tgt:mk.tgt});
+      homed:mk.homed,en:mk.en,mv,sun,mir,tgt:mk.tgt});
   }
   const w=String(body instanceof URLSearchParams?body.get("c"):body).trim().split(/\s+/),ok=m=>Promise.resolve({ok:true,msg:m}),no=m=>Promise.resolve({ok:false,msg:m});
   const need=()=>!mk.homed||!mk.en;
