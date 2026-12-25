@@ -11,7 +11,7 @@ Source of truth for this project. If it conflicts with `HANDOFF.md`, this file w
 ## Repository
 
 - GitHub: https://github.com/ISHRAQ6251/CPS-505 (branch `main`). It was readable without signing in when first pushed, so assume it is **public**: never commit real secrets. The first-boot defaults in this file are public too, so change them over serial on deployed units.
-- Commit and push after each meaningful change, with CLAUDE.md updated in the same commit.
+- Commit and push only when the user asks. Keep CLAUDE.md updated in the same commit as the change it describes.
 
 ## Goal
 
