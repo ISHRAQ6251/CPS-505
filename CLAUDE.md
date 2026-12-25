@@ -8,6 +8,11 @@ Source of truth for this project. If it conflicts with `HANDOFF.md`, this file w
 - Edit the relevant section so it states what is true now, and add a dated line to the decision log.
 - Keep confirmed facts, assumptions and proposals distinct. Move an item out of "Open questions" only when the user answers it or a hardware test settles it.
 
+## Repository
+
+- GitHub: https://github.com/ISHRAQ6251/CPS-505 (branch `main`). It was readable without signing in when first pushed, so assume it is **public**: never commit real secrets. The first-boot defaults in this file are public too, so change them over serial on deployed units.
+- Commit and push after each meaningful change, with CLAUDE.md updated in the same commit.
+
 ## Goal
 
 Build one small-scale heliostat: a motorised mirror that follows the sun and keeps its reflection on a fixed central receiver. The receiver is a salt container; the heated salt is used to generate energy, as in a concentrated solar power (CSP) tower plant.
@@ -281,3 +286,4 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-25: Wi-Fi is the ESP's own WPA2 access point only, with no station mode. The phone connects to the hotspot and opens 192.168.4.1.
 - 2026-12-25: Libraries approved: FastAccelStepper for step generation, ESPAsyncWebServer + AsyncTCP (ESP32Async forks) for the web server.
 - 2026-12-25: First-boot defaults: web login CPS / cps505, hotspot CPS-505 / cps50555. RTClib approved for the DS3231. Unit ID set over serial (`unit.id`, default 01).
+- 2026-12-25: Git initialised and pushed to https://github.com/ISHRAQ6251/CPS-505 (main).
