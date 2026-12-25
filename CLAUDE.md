@@ -44,12 +44,39 @@ API facts, from `SolTrack.h` in that repo:
 
 Approved for the firmware (Arduino IDE):
 
-- **SolTrack** (Marc van der Sluys, already installed): sun position.
+- **SolTrack** (Marc van der Sluys): sun position. It is not a packaged Arduino library, so it is vendored into `firmware/heliostat/` (LGPL v3).
 - **TinyGPSPlus** (Mikal Hart): NMEA parsing for the NEO-6M.
 - **FastAccelStepper** (gin66): step pulses generated in ESP32 hardware, with acceleration ramps. Approved 2026-12-25. It replaces the hand-written step timing from the test sketch.
 - **ESPAsyncWebServer + AsyncTCP**, from the maintained **ESP32Async** forks (not the old me-no-dev versions): web server running outside `loop()`. Approved 2026-12-25. Handlers only queue commands or copy a status snapshot; they never touch the motors directly.
 - Built into the ESP32 Arduino core: `Wire` (DS3231 over I2C), `Preferences` (settings in NVS), `WiFi` (access point).
 - **RTClib** (Adafruit): DS3231 driver, approved 2026-12-25. Use its `lostPower()` flag to tell when the RTC time can't be trusted.
+
+## Firmware
+
+Arduino sketch in `firmware/heliostat/`; all files in the folder belong to it.
+
+| File | Role |
+|---|---|
+| `heliostat.ino` | `setup()` / `loop()`, serial line input, the shared lock |
+| `config.h` | Pins, mechanics, first-boot defaults, timing constants |
+| `app.h` | `AppLock` (mutex shared by `loop()` and the async web task), angle helpers |
+| `settings.*` | Settings registry: NVS load/save, `set`/`get`, JSON for the web |
+| `motion.*` | `Axis` wrapper on FastAccelStepper (degrees to steps, microstep pins, enable), debounced Hall inputs |
+| `homing.*` | Homing state machine (magnet centre = 0; elevation, then azimuth) |
+| `timekeeping.*` | TinyGPSPlus, DS3231, selectable time source, RTC update on lock, calendar maths |
+| `tracker.*` | Controller states, SolTrack sun position, mirror-normal maths, night parking, manual moves |
+| `commands.*` | The one command parser (serial + web), status and config JSON |
+| `webui.*` | Wi-Fi access point, async web server, login sessions, API |
+| `web_page.h` | Generated, gzipped `web/index.html` (`python tools/build_web.py`) |
+| `SolTrack.h/.cpp` | Vendored SolTrack (LGPL v3); only change: `.ino` renamed to `.cpp` plus two includes |
+
+**Concurrency rule:** everything that touches controller state runs while holding `AppLock`. `loop()` holds it for one tick at a time, and web handlers take it per request. Nothing inside the lock blocks or delays. `loop()` ends with `delay(1)`; step pulses come from hardware.
+
+**Build (Arduino IDE):** board **ESP32S3 Dev Module**, USB CDC On Boot **Enabled**, Flash Size **16MB**, PSRAM **OPI PSRAM**, Partition Scheme **16M Flash (3MB APP/9.9MB FATFS)**. The default 1.3 MB app partition is already 82 % full, so use the larger one.
+
+**Build (CLI):** `arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" firmware/heliostat`. The CLI ships with the Arduino IDE at `%LOCALAPPDATA%\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe`.
+
+Installed library versions on the user's PC: FastAccelStepper 2.0.2, RTClib 2.1.4, ESP Async WebServer 3.12.1, Async TCP 3.5.0, TinyGPSPlus 1.0.3.
 
 ## Pinout
 
@@ -124,7 +151,9 @@ Decided 2026-12-25:
   - Location still comes from live GPS in every mode (see above).
 - Refraction: SolTrack gets fixed standard values, 101 kPa and about 25 C (298 K). No sensor.
 - Re-aim every **10 s**: compute the sun position, then the mirror normal, then move both axes.
-- Night: when the sun's altitude is below **5 deg**, go home and disable the drivers. Resume above 5 deg; add a little hysteresis so it doesn't toggle around the threshold.
+- Night: when the sun's altitude is below **5 deg**, go home and disable the drivers. Resume above 5 deg + `track.hyst`. Because the drivers were off overnight, the unit **re-homes before tracking resumes** (implemented 2026-12-25).
+- **North no-go handling:** if the required mirror normal falls inside the azimuth no-go zone, the firmware uses the equivalent pose (azimuth + 180, elevation = 180 - altitude, tilting over the top). This is possible because elevation turns freely, so tracking never stalls at the cable limit. Manual `move az` into the zone is still refused.
+- Elevation moves always take the equivalent angle nearest the current position, so the free axis never unwinds needlessly.
 
 ## Homing
 
@@ -185,9 +214,10 @@ Setting keys (defaults in brackets):
 
 - Unit: `unit.id` [01].
 - Tracking: `track.interval` [10 s], `track.minalt` [5°], `track.hyst` [1°], `track.auto` [1, start tracking after boot].
-- Time: `time.source` [both], `rtc.auto` [1], `tz` [display-only UTC offset in hours].
-- Motion: `az.speed`, `el.speed` [motor rpm]; `az.accel`, `el.accel`; `az.ms`, `el.ms` [16]; `az.invert`, `el.invert` [0]; `az.trim` [0°]; `az.margin` [3°, north no-go margin].
-- Homing: `home.seek`, `home.cross` [rpm]; `home.limit` [search budget, °]; `home.width` [expected magnet width, °]; `home.tol` [%]; `home.boot` [1, home after boot].
+- Time: `time.source` [both], `rtc.auto` [1], `tz` [0, display-only UTC offset in hours].
+- Motion: `az.speed`, `el.speed` [motor rpm]; `az.accel`, `el.accel`; `az.ms`, `el.ms` [16]; `az.invert`, `el.invert` [0]; `az.trim` [0°, ±30]; `az.margin` [3°, north no-go margin].
+- Homing: `home.seek` [15], `home.cross` [2] (motor rpm); `home.limit` [365°, search budget]; `home.width` [0 = no check; set it to the measured width after the first homing]; `home.tol` [40%]; `home.boot` [1, home after boot].
+- Receiver: `tgt.az` [180], `tgt.el` [10] (also set by `target`).
 
 ## Web interface
 
@@ -211,7 +241,7 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 |---|---|
 | `POST /api/login` (form `u`, `p`) | Check credentials and set the session cookie. |
 | `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]`, `tgt[az,el]`. |
-| `POST /api/cmd` (text body = one command) | Runs through the shared parser. Returns `{ok,msg}`. |
+| `POST /api/cmd` (form field `c` = one command) | Runs through the shared parser. Returns `{ok,msg}`; `msg` includes the info lines. |
 | `GET /api/config` | All setting keys plus read-only info (lat, lon, sat, hdop, age, ssid, ip, clients, fw, up, heap). |
 
 States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELEASED`, `ERROR`.
@@ -237,13 +267,14 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 
 **Lightweight rules**
 
-- One file, about 27 KB raw and about 10 KB gzipped including mock code. The mock block is stripped for the firmware. Serve it gzipped from flash (PROGMEM) with `Content-Encoding: gzip` and long caching.
+- One file. Embedded build: about 24 KB of HTML, **8.7 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
+- **After any change to `web/index.html`, run `python tools/build_web.py`.** It strips the `MOCK-BEGIN`..`MOCK-END` block, forces `MOCK=false` and regenerates `firmware/heliostat/web_page.h`. Never edit `web_page.h` by hand.
 - Polling stops when the tab is hidden. There is no websocket and no continuous streaming of dial moves.
 - The web server must never delay step pulses. Approved 2026-12-25: generate steps in hardware with **FastAccelStepper** (ESP32 MCPWM/RMT, which also gives acceleration ramps), and run an async web server (**ESPAsyncWebServer**, ESP32Async fork) whose handlers only queue commands or copy a status snapshot.
 
 ## Status
 
-As of 2026-12-25: the testing phase is over and the actual project is starting. No firmware is written yet. The only code is `web/index.html`, the web UI mockup, which runs on simulated data when opened as a file. The test sketch is mentioned in `HANDOFF.md` but was never saved here, and was not confirmed as compiled or tested on hardware.
+As of 2026-12-25: **firmware v0.1.0 written and compiling** (`arduino-cli`, ESP32 core 3.3.12): 1.08 MB of code (34 % of the 3 MB app partition) and 50 KB of RAM, with no compiler errors or warnings. **Not yet tested on hardware.** The web page (`web/index.html`) runs on simulated data when opened as a file, and on the real API when served by the ESP. The test sketch is mentioned in `HANDOFF.md` but was never saved here, and was not confirmed as compiled or tested on hardware.
 
 Lessons from the test phase to carry into new firmware:
 
@@ -287,3 +318,4 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-25: Libraries approved: FastAccelStepper for step generation, ESPAsyncWebServer + AsyncTCP (ESP32Async forks) for the web server.
 - 2026-12-25: First-boot defaults: web login CPS / cps505, hotspot CPS-505 / cps50555. RTClib approved for the DS3231. Unit ID set over serial (`unit.id`, default 01).
 - 2026-12-25: Git initialised and pushed to https://github.com/ISHRAQ6251/CPS-505 (main).
+- 2026-12-25: Firmware v0.1.0 written; compiles for ESP32-S3. Additions decided while implementing: equivalent-pose flip instead of stalling at the north no-go zone; re-home every morning after night parking; `home.width` defaults to 0 (check off until measured); `tz` defaults to 0; web commands sent as form field `c`.

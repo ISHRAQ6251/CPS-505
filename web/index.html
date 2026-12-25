@@ -204,14 +204,14 @@ let S=null,CF={},mode="R",drag=false,hold=0,off=0,azV=0,elV=0,live=false;
 /* ---------- API ---------- */
 async function api(path,body){
   if(MOCK)return mock(path,body);
-  const o=body==null?{}:{method:"POST",body,headers:{"Content-Type":"text/plain"}};
+  const o=body==null?{}:{method:"POST",body};  // body: URLSearchParams (form-encoded)
   const r=await fetch(path,o);
   if(r.status===401){showLogin();throw new Error("auth")}
   return r.json();
 }
 async function cmd(c){
   log("> "+c);
-  try{const r=await api("/api/cmd",c);log((r.ok?"OK ":"ERR ")+(r.msg||""));poll();return r}
+  try{const r=await api("/api/cmd",new URLSearchParams({c}));log((r.ok?"OK ":"ERR ")+(r.msg||""));poll();return r}
   catch(e){log("ERR no connection")}
 }
 const L=[];function log(t){L.push(t);if(L.length>4)L.shift();$("#log").textContent=L.join("\n")}
@@ -302,7 +302,8 @@ function render(){
   $("#st").textContent=S.st[0]+S.st.slice(1).toLowerCase();
   $("#stm").textContent=S.msg||"";
   $("#band").classList.toggle("warn",/MANUAL|RELEASED|ERROR|STOPPED/.test(S.st));
-  $("#vSun").textContent=`${f1(S.sun[0])}\u00b0 / ${f1(S.sun[1])}\u00b0`;
+  $("#vSun").textContent=S.sv?`${f1(S.sun[0])}\u00b0 / ${f1(S.sun[1])}\u00b0`:"no time/fix";
+  if(S.unit)$("#unit").textContent="Unit "+S.unit;
   $("#vMir").textContent=`${f1(S.mir[0])}\u00b0 / ${f1(S.mir[1])}\u00b0`;
   $("#vTs").textContent=`${S.ts.toUpperCase()} \u2192 ${S.ta}`;
   $("#vHm").textContent=`${S.homed?"Yes":"No"} / ${S.en?"On":"Off"}`;
@@ -318,6 +319,7 @@ async function poll(){
 const p2=n=>String(n).padStart(2,"0");
 function tick(){
   if(!S)return;
+  if(!S.t){$("#clock").textContent="--:--:--";$("#date").textContent="no valid time";return}
   const d=new Date((Date.now()/1000+off+S.tz*3600)*1000);
   $("#clock").textContent=`${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`;
   $("#date").textContent=`${d.getUTCFullYear()}-${p2(d.getUTCMonth()+1)}-${p2(d.getUTCDate())}`;
@@ -338,7 +340,7 @@ const SCH=[
 ["Tracking",[["track.interval","Re-aim interval","n","s",2,600],["track.minalt","Go home below sun altitude","n","\u00b0",-5,30],["track.hyst","Night hysteresis","n","\u00b0",0,10],["track.auto","Start tracking after boot","b"]]],
 ["Time",[["time.source","Time source","s",["both","gps","rtc"]],["rtc.auto","Set RTC on every GPS lock","b"],["tz","Display offset from UTC","n","h",-12,14],["rtc sync","Set RTC from GPS now","a"],["rtc phone","Set RTC from this phone","a"],["rtc set","Set RTC manually (UTC)","t"]]],
 ["Motion",[["az.speed","Azimuth speed","n","rpm",1,90],["el.speed","Elevation speed","n","rpm",1,90],["az.accel","Azimuth acceleration","n","rpm/s",1,500],["el.accel","Elevation acceleration","n","rpm/s",1,500],["az.ms","Azimuth microstep","s",[1,2,4,8,16]],["el.ms","Elevation microstep","s",[1,2,4,8,16]],["az.invert","Invert azimuth","b"],["el.invert","Invert elevation","b"],["az.trim","North trim","n","\u00b0",-10,10],["az.margin","North no-go margin","n","\u00b0",1,20]]],
-["Homing",[["home.seek","Seek speed","n","rpm",1,60],["home.cross","Crossing speed","n","rpm",0.5,20],["home.limit","Search limit","n","\u00b0",10,370],["home.width","Expected magnet width","n","\u00b0",0.5,30],["home.tol","Width tolerance","n","%",5,100],["home.boot","Home after boot","b"]]],
+["Homing",[["home.seek","Seek speed","n","rpm",1,60],["home.cross","Crossing speed","n","rpm",0.5,20],["home.limit","Search limit","n","\u00b0",10,370],["home.width","Expected magnet width (0 = no check)","n","\u00b0",0,30],["home.tol","Width tolerance","n","%",5,100],["home.boot","Home after boot","b"],["width.el","Measured width, elevation","r"],["width.az","Measured width, azimuth","r"]]],
 ["Location",[["lat","Latitude","r"],["lon","Longitude","r"],["sat","Satellites","r"],["hdop","HDOP","r"],["age","Fix age","r"]]],
 ["Network",[["ssid","Hotspot name","r"],["ip","Address","r"],["clients","Connected devices","r"],["","Hotspot and web login details can only be changed over USB serial.","x"]]],
 ["System",[["unit.id","Unit ID","r"],["fw","Firmware","r"],["up","Uptime","r"],["heap","Free memory","r"],["reboot","Reboot controller","a"]]]
@@ -371,14 +373,14 @@ async function loadCfg(){try{CF=await api("/api/config");if(CF["unit.id"])$("#un
 $("#gear").onclick=()=>{loadCfg();buildSet();$("#set").hidden=false};
 $("#close").onclick=()=>{$("#set").hidden=true;$("#log").scrollIntoView({block:"nearest"})};
 
-/* ---------- mock (only when opened as a file or with ?mock) ---------- */
+/* MOCK-BEGIN: simulated controller, stripped from the firmware build by tools/build_web.py */
 let mk=null;
 function mockInit(){
   const now=Date.now();
   mk={boot:now,homeAt:0,st:"TRACKING",homed:1,en:1,tgt:[180,14],man:[150,30],
     cfg:{"track.interval":10,"track.minalt":5,"track.hyst":1,"track.auto":1,"time.source":"both","rtc.auto":1,tz:6,
     "az.speed":20,"el.speed":20,"az.accel":60,"el.accel":60,"az.ms":16,"el.ms":16,"az.invert":0,"el.invert":0,"az.trim":0,"az.margin":3,
-    "home.seek":15,"home.cross":2,"home.limit":365,"home.width":6,"home.tol":40,"home.boot":1,"unit.id":"01",
+    "home.seek":15,"home.cross":2,"home.limit":365,"home.width":0,"home.tol":40,"home.boot":1,"unit.id":"01","width.az":"5.8","width.el":"6.1",
     ssid:"CPS-505",ip:"192.168.4.1",clients:"1",fw:"0.1.0-mock",lat:"23.5000\u00b0 N",lon:"90.0000\u00b0 E",sat:"9",hdop:"0.9",age:"0.6 s"}};
 }
 const vec=(az,alt)=>[Math.cos(alt*D2R)*Math.sin(az*D2R),Math.cos(alt*D2R)*Math.cos(az*D2R),Math.sin(alt*D2R)];
@@ -395,11 +397,11 @@ function mock(path,body){
     if(mk.st==="TRACKING"&&sun[1]<lim)mk.st="NIGHT";
     if(mk.st==="NIGHT"&&sun[1]>lim+c["track.hyst"])mk.st="TRACKING";
     const mir=mk.st==="TRACKING"?bisect(sun,mk.tgt):/HOMING|NIGHT/.test(mk.st)?[0,0]:mk.man;
-    return Promise.resolve({t,tz:c.tz,gps:{fix:1,sat:9,age:0.6},ts:c["time.source"],ta:"GPS",st:mk.st,
+    return Promise.resolve({t,tz:c.tz,sv:1,unit:c["unit.id"],gps:{fix:1,sat:9,age:0.6},ts:c["time.source"],ta:"GPS",st:mk.st,
       msg:{TRACKING:`every ${c["track.interval"]} s`,NIGHT:"sun below limit",HOMING:"finding magnet",MANUAL:"tracking overridden",RELEASED:"axes free \u00b7 home needed"}[mk.st]||"",
       homed:mk.homed,en:mk.en,sun,mir,tgt:mk.tgt});
   }
-  const w=String(body).trim().split(/\s+/),ok=m=>Promise.resolve({ok:true,msg:m}),no=m=>Promise.resolve({ok:false,msg:m});
+  const w=String(body instanceof URLSearchParams?body.get("c"):body).trim().split(/\s+/),ok=m=>Promise.resolve({ok:true,msg:m}),no=m=>Promise.resolve({ok:false,msg:m});
   const need=()=>!mk.homed||!mk.en;
   switch(w[0]){
     case"home":mk.en=1;mk.st="HOMING";mk.homed=0;mk.homeAt=t+3;return ok("homing: elevation, then azimuth");
@@ -415,7 +417,9 @@ function mock(path,body){
   }
   return no("unknown command");
 }
+/* MOCK-END */
 if(MOCK&&!/[?&]login\b/.test(location.search))showApp();
+if(!MOCK)api("/api/status").then(()=>showApp()).catch(()=>{});  // reuse a valid session
 setMode("R");
 </script>
 </body>
