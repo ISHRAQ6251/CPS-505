@@ -33,10 +33,10 @@ constexpr double ATM_TEMP_K = 298.0;
 
 // First-boot defaults (restored by "factory reset"). The repository is public:
 // change these over serial on any deployed unit.
-#define DEF_WEB_USER "CPS"
-#define DEF_WEB_PASS "cps505"
-#define DEF_AP_SSID "CPS-505"
-#define DEF_AP_PASS "cps50555"
+#define DEF_WEB_USER "CSP"
+#define DEF_WEB_PASS "csp505"
+#define DEF_AP_SSID "CSP-505"
+#define DEF_AP_PASS "csp50555"
 #define DEF_UNIT_ID "01"
 
 // Timing.

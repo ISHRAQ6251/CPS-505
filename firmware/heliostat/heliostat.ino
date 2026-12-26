@@ -1,4 +1,4 @@
-// CPS-505 heliostat controller (ESP32-S3 N16R8).
+// CSP-505 heliostat controller (ESP32-S3 N16R8).
 // Tracks the sun with SolTrack (GPS location + GPS/RTC time) and points the
 // mirror normal halfway between the sun and the receiver.
 // Control: USB serial at 115200 (type "help") and a web page on the unit's own
@@ -94,7 +94,7 @@ void setup() {
     trackerBegin();
   }
 
-  Con.printf("\nCPS-505 heliostat, unit %s, firmware %s\n", cfg.unitId, FW_VERSION);
+  Con.printf("\nCSP-505 heliostat, unit %s, firmware %s\n", cfg.unitId, FW_VERSION);
   Con.printf("Hotspot \"%s\" -> http://%s   RTC %s\n", cfg.apSsid.c_str(), webIp().c_str(),
                 rtcPresent() ? (rtcTimeValid() ? "ok" : "found, time not set") : "not found");
   Con.println("Type 'help' for commands.");

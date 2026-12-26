@@ -129,7 +129,7 @@ button{-webkit-tap-highlight-color:transparent}
 
 <section id="login" class="login">
   <div>
-    <div class="lbl">CPS-505 &mdash; Concentrated solar power</div>
+    <div class="lbl">CSP-505 &mdash; Concentrated solar power</div>
     <h1>Helio&shy;stat<i>.</i></h1>
     <div class="lbl">Single-unit controller &middot; sign in to continue</div>
   </div>
@@ -451,7 +451,7 @@ function mockInit(){
     cfg:{"track.interval":10,"track.minalt":5,"track.hyst":1,"track.auto":1,"time.source":"both","rtc.auto":1,tz:6,
     "az.speed":20,"el.speed":20,"az.accel":60,"el.accel":60,"az.ms":16,"el.ms":16,"az.invert":0,"el.invert":0,"az.trim":0,"az.margin":3,
     "home.seek":15,"home.cross":2,"home.limit":365,"home.width":0,"home.tol":40,"home.boot":1,"unit.id":"01","width.az":"5.8","width.el":"6.1",
-    ssid:"CPS-505",ip:"192.168.4.1",clients:"1",fw:"0.1.0-mock",lat:"23.5000\u00b0 N",lon:"90.0000\u00b0 E",sat:"9",hdop:"0.9",age:"0.6 s"}};
+    ssid:"CSP-505",ip:"192.168.4.1",clients:"1",fw:"0.1.0-mock",lat:"23.5000\u00b0 N",lon:"90.0000\u00b0 E",sat:"9",hdop:"0.9",age:"0.6 s"}};
 }
 const vec=(az,alt)=>[Math.cos(alt*D2R)*Math.sin(az*D2R),Math.cos(alt*D2R)*Math.cos(az*D2R),Math.sin(alt*D2R)];
 function bisect(s,t){const a=vec(...s),b=vec(...t),n=a.map((x,i)=>x+b[i]),m=Math.hypot(...n);

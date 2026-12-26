@@ -10,7 +10,7 @@ Source of truth for this project. If it conflicts with `HANDOFF.md`, this file w
 
 ## Repository
 
-- GitHub: https://github.com/ISHRAQ6251/CPS-505 (branch `main`). It was readable without signing in when first pushed, so assume it is **public**: never commit real secrets. The first-boot defaults in this file are public too, so change them over serial on deployed units.
+- GitHub: https://github.com/ISHRAQ6251/CSP-505 (branch `main`). It was readable without signing in when first pushed, so assume it is **public**: never commit real secrets. The first-boot defaults in this file are public too, so change them over serial on deployed units.
 - Commit and push only when the user asks. Keep CLAUDE.md updated in the same commit as the change it describes.
 
 ## Goal
@@ -235,10 +235,10 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 - Login page, then a session cookie with a random token (HttpOnly; expires on reboot or after idle time). Every `/api/*` call except login checks it and answers 401 otherwise, and the page then shows the login.
 - Username and password are stored in NVS and changeable only over serial (`web user`, `web pass`).
 - **First-boot defaults** (user decision 2026-12-25), used until changed over serial and restored by `factory reset`:
-  - Web login: username `CPS`, password `cps505`.
-  - Hotspot: SSID `CPS-505`, WPA2 password `cps50555`.
+  - Web login: username `CSP`, password `csp505`.
+  - Hotspot: SSID `CSP-505`, WPA2 password `csp50555`.
 - **Unit ID:** `set unit.id <id>` (default `01`), saved in NVS. One firmware image goes on every unit; the ID appears in the page header, serial status and logs.
-- Several units nearby would all broadcast `CPS-505`. Give each a distinct SSID with `wifi ssid` (for example `CPS-505-02`), or decide later to append the unit ID automatically. Plain HTTP means the password crosses Wi-Fi unencrypted; HTTPS is too heavy for this use and is a known limitation.
+- Several units nearby would all broadcast `CSP-505`. Give each a distinct SSID with `wifi ssid` (for example `CSP-505-02`), or decide later to append the unit ID automatically. Plain HTTP means the password crosses Wi-Fi unencrypted; HTTPS is too heavy for this use and is a known limitation.
 
 **API** (keep it this small)
 
@@ -324,11 +324,12 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-25: Web UI designed and mocked up in `web/index.html`: login, receiver/mirror dial and slider, home, track, a stop/release bar, and a settings panel. Editorial brutalism styling; one gzipped file of about 10 KB.
 - 2026-12-25: Wi-Fi is the ESP's own WPA2 access point only, with no station mode. The phone connects to the hotspot and opens 192.168.4.1.
 - 2026-12-25: Libraries approved: FastAccelStepper for step generation, ESPAsyncWebServer + AsyncTCP (ESP32Async forks) for the web server.
-- 2026-12-25: First-boot defaults: web login CPS / cps505, hotspot CPS-505 / cps50555. RTClib approved for the DS3231. Unit ID set over serial (`unit.id`, default 01).
-- 2026-12-25: Git initialised and pushed to https://github.com/ISHRAQ6251/CPS-505 (main).
+- 2026-12-25: First-boot defaults: web login CSP / csp505, hotspot CSP-505 / csp50555. RTClib approved for the DS3231. Unit ID set over serial (`unit.id`, default 01).
+- 2026-12-25: Git initialised and pushed to https://github.com/ISHRAQ6251/CSP-505 (main).
 - 2026-12-25: Firmware v0.1.0 written; compiles for ESP32-S3. Additions decided while implementing: equivalent-pose flip instead of stalling at the north no-go zone; re-home every morning after night parking; `home.width` defaults to 0 (check off until measured); `tz` defaults to 0; web commands sent as form field `c`.
 - 2026-12-25: Board photo checked: all firmware pins are broken out on the S3-N16R8 dev board and none is reserved. Serial console now mirrored on both USB-C ports (native USB and CH343 bridge).
 - 2026-12-25: Web UI: haptics on all controls with per-degree detents, elevation step buttons and number box, dial touch limited to the circle, gear icon, state-coloured STOP button, latitude/longitude in the GPS panel (`lat`/`lon` added to /api/status).
 - 2026-12-25: User reported no haptics and a STOP colour that did not hold on the real unit. Pulses lengthened, a Test haptics button added, STOP latches black on tap and whenever the state is STOPPED or IDLE.
 - 2026-12-25: Web UI: live azimuth/elevation section, `mv` motion flag in /api/status (STOP turns orange while a motor moves), manual RTC entry changed to a 24-hour text field. The clock was already 24-hour.
 - 2026-12-25: Main clock switched to 12-hour with AM/PM at the user's request. The manual RTC entry stays 24-hour UTC.
+- 2026-12-26: Project short form corrected from CPS to CSP everywhere, including first-boot defaults: web login CSP / csp505, hotspot CSP-505 / csp50555. GitHub repo and local folder renamed to CSP-505. Units already flashed keep their old credentials in NVS until `factory reset` (or `web user` / `web pass` / `wifi ssid` / `wifi pass`).
