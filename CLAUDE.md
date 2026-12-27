@@ -251,31 +251,39 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 
 States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELEASED`, `ERROR`.
 
-**Main page** (top to bottom)
+**Main page** (top to bottom; redesigned 2026-12-27)
 
-1. Header: unit name, plus a settings button in the corner (a solid square-toothed gear).
-2. Masthead: local time in 12-hour `h:MM:SS AM/PM` (ticks between polls, offset by `tz`) and date; GPS lock (LOCK or NO FIX, satellites, fix age) and **latitude and longitude** (marked "last" when the fix is lost). It turns orange with no fix.
-3. State band: big state word plus a short message, orange for manual, stopped, released or error.
-   - **Live position** (added 2026-12-25): the mirror's current azimuth and elevation in large numerals, with the compass name, upright/tilted, and moving (orange) / holding / motors off / not homed. Polled every 1 s, every 250 ms while a motor moves.
-4. Mode switch: **01 Receiver** or **02 Mirror · manual**.
+1. Header: "Heliostat", unit ID, settings button (solid square-toothed gear).
+2. Masthead: local time in 12-hour `h:MM:SS AM/PM` (ticks between polls, offset by `tz`) and date; GPS lock (Locked or No fix, satellites, fix age) and **latitude and longitude**, left-aligned under the satellite count (marked "last" when the fix is lost). The GPS cell turns orange with no fix.
+3. **State and sky:** big state word plus a short message (orange band for manual, stopped, released or error) above a live panorama. Horizontal = bearing N-E-S-W-N, vertical = height above the horizon. It shows the sun, today's sun arc (approximate, computed in the page from latitude and date, for drawing only), the receiver on its tower, and the mirror normal (diamond, once homed). The dotted line is the great circle from sun to receiver; on aim, the mirror sits halfway. The sky goes black when the sun is down.
+4. **Live position:** the mirror's azimuth and elevation in large numerals, with the compass name, upright/tilted, and moving (orange) / holding / motors off / not homed. Polled every 1 s, every 250 ms while a motor moves.
+5. Mode switch: **Receiver** or **Mirror, manual**.
    - Receiver mode: the dial sets the receiver bearing (`target az`) and the slider its elevation (`target el`).
-   - Mirror mode: the same controls move the mirror directly (`move az|el`). An overridden-tracking stripe shows, and the north no-go zone is hatched on the dial.
-5. Dial: 360 one-degree ticks (major every 10°, labels every 30°, N/E/S/W), orange needle = set point, black marker = mirror's actual azimuth, centre readout with a 16-point compass name. Drag, arrow keys, or −10/−1/+1/+10 buttons and a number box. It **sends on release only**, never while dragging. **Touch only counts inside the circle** (CSS `clip-path: circle(50%)` plus a radius check), so the page still scrolls from the square's corners.
-6. Elevation slider: −10..90° in receiver mode, −90..90° in mirror mode, with the same −10/−1/+1/+10 buttons and number box. Sends on release.
-7. Readout grid: sun az/alt, mirror az/el, time source, homed/drivers.
+   - Mirror mode: the same controls move the mirror directly (`move az|el`). An orange stripe warns that this stops tracking, and the north no-go zone is hatched on the dial. Dial, buttons and arrow keys stop at the no-go margin and **never wrap through north** (a wrap would swing the mirror almost a full turn).
+6. Dial: 360 one-degree ticks, labels every 30°, N/E/S/W, orange round handle outside the scale = set point, black triangle = mirror's actual azimuth, centre readout with a 16-point compass name. Also −10/−1/+1/+10 buttons, a number box and arrow keys.
+7. Elevation slider (custom, not a native range input): −10..90° in receiver mode, −90..90° in mirror mode, degree scale, same buttons and number box.
 8. **Home mirror** (big black button) and Start/Stop tracking.
-9. Last few command replies (log lines).
-10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error) or a motor is moving; **black** = stopped or idle (reads "Stopped" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
+9. Details list: sun, receiver, time source, homed, motors. Then the last few command replies. Every reply also appears briefly in a strip above the bottom bar (yellow, or orange for a refusal).
+10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error) or a motor is moving; **black** = stopped or idle (reads "STOPPED" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
+
+**Accidental-touch protection** (user request 2026-12-27; `grab()` in `web/index.html`). Keep these rules when changing the controls:
+
+- The dial and slider move only by their orange handle, and only after a finger rests on it for 220 ms (a buzz and a larger handle confirm the grab). A mouse grabs at once.
+- Moving more than 9 px before that, a second finger, or a touch within 200 ms of page scrolling cancels the grab. Tapping elsewhere only shows a hint.
+- `touch-action: pan-y` lets the page scroll normally over both controls. Once a handle is held, `touchmove` is cancelled so the page stays still.
+- If the browser or phone interrupts a drag (`pointercancel`, app switch), the old value comes back and **nothing is sent**. Values are sent on release only, and only if changed.
+- STOP drops a held handle, so letting go cannot start a new move.
+- Empty number boxes are ignored, never sent as 0.
 
 **Haptics** (added 2026-12-25): every button and control taps; the dial and the elevation slider tick on **every 1° detent** (rate-limited to about 35/s). Patterns (lengthened 2026-12-25 because 6-12 ms pulses were not felt on the user's phone): tick 18 ms, tap 30 ms, release of a dial or slider 45 ms, Home/Track/Release 60 ms, STOP 90-50-90 ms, a command error 40-60-40-60-40 ms. Settings → System → "Test haptics" fires a pulse and says whether the browser supports vibration. Android uses the Vibration API. iPhones have no Vibration API, so the page toggles a hidden `<input switch>`, which gives the system tap on iOS 18 (one tap per event, no patterns). The settings panel has "Haptic feedback (this phone)", stored in the phone's localStorage.
 
-**Settings panel** (gear; full-screen overlay; groups numbered 01-07): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually as 24-hour UTC text `YYYY-MM-DD HH:MM:SS`), Motion, Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
+**Settings panel** (gear; full-screen overlay; seven groups): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually as 24-hour UTC text `YYYY-MM-DD HH:MM:SS`), Motion, Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
 
-**Design language: editorial brutalism.** Paper `#f1efe8`, ink `#111`, one accent, signal orange `#ff3d00`, reserved for STOP, the set point, alarms and manual override. 3px black rules, no rounded corners, no shadows, no gradients except the warning hatch. Fonts: system serif (italic for headings, big numerals), system monospace for data and labels (uppercase, letter-spaced), system sans for body text. Light theme only, for readability in sunlight. Mobile first, max width 560px.
+**Design language: editorial brutalism** (refined 2026-12-27). Paper `#f1efe8`, darker paper `#e3dfd3`, ink `#111`, signal orange `#ff4a0d` for STOP, handles, set points, alarms, manual override and switches that are on, and sun yellow `#ffc400` only for the sun and reply messages. Text on orange is ink, for contrast. 3px black rules separate main sections and frame controls; 1px grey rules divide items inside them. No rounded corners except the dial, sun and GPS dot; no shadows; no gradients except the warning hatch. Fonts: system serif for titles, state (italic) and big numerals; system sans in sentence case for labels and buttons; system monospace for the clock, coordinates, number entry and log. Confirmations use the page's own `<dialog>`, not browser pop-ups. Light theme only, for readability in sunlight. Mobile first, max width 560px, no sideways scroll down to 340px. The login page has a drawing of sun, mirror and receiver.
 
 **Lightweight rules**
 
-- One file. Embedded build: about 28 KB of HTML, **about 10 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
+- One file. Embedded build: about 42 KB of HTML, **about 15 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
 - **After any change to `web/index.html`, run `python tools/build_web.py`.** It strips the `MOCK-BEGIN`..`MOCK-END` block, forces `MOCK=false` and regenerates `firmware/heliostat/web_page.h`. Never edit `web_page.h` by hand.
 - Polling stops when the tab is hidden. There is no websocket and no continuous streaming of dial moves.
 - The web server must never delay step pulses. Approved 2026-12-25: generate steps in hardware with **FastAccelStepper** (ESP32 MCPWM/RMT, which also gives acceleration ramps), and run an async web server (**ESPAsyncWebServer**, ESP32Async fork) whose handlers only queue commands or copy a status snapshot.
@@ -333,3 +341,5 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-25: Web UI: live azimuth/elevation section, `mv` motion flag in /api/status (STOP turns orange while a motor moves), manual RTC entry changed to a 24-hour text field. The clock was already 24-hour.
 - 2026-12-25: Main clock switched to 12-hour with AM/PM at the user's request. The manual RTC entry stays 24-hour UTC.
 - 2026-12-26: Project short form corrected from CPS to CSP everywhere, including first-boot defaults: web login CSP / csp505, hotspot CSP-505 / csp50555. GitHub repo and local folder renamed to CSP-505. Units already flashed keep their old credentials in NVS until `factory reset` (or `web user` / `web pass` / `wifi ssid` / `wifi pass`).
+- 2026-12-27: User reported the dial and slider still moved while scrolling. Cause: any swipe over them counted, and a gesture taken over by scrolling was still sent. Both now need a press-and-hold on the handle and cancel safely (see Accidental-touch protection). Checked with real touch input in headless Chrome, not yet on the user's phone. Manual mode no longer wraps through north.
+- 2026-12-27: Web page restyled: live sky panorama, larger type, sentence-case labels, reply strip, own dialogs, illustrated login.
