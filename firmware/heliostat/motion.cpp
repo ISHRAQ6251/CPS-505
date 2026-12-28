@@ -62,6 +62,7 @@ void Axis::writeMs() {
 float Axis::stepsPerDeg() const { return FULL_STEPS_PER_REV * ms_ * GEAR_RATIO / 360.0f; }
 int32_t Axis::posSteps() const { return s_ ? s_->getCurrentPosition() : 0; }
 float Axis::posDeg() const { return posSteps() / stepsPerDeg(); }
+float Axis::targetDeg() const { return aimed_ && running() ? tgt_ / stepsPerDeg() : posDeg(); }
 int32_t Axis::degToSteps(float deg) const { return (int32_t)lroundf(deg * stepsPerDeg()); }
 
 void Axis::setSpeed(float rpm) {
@@ -77,6 +78,8 @@ void Axis::setSpeed(float rpm) {
 bool Axis::moveToSteps(int32_t target, float rpm) {
   if (!s_ || !en_) return false;
   setSpeed(rpm);
+  tgt_ = target;
+  aimed_ = true;
   return s_->moveTo(target) == MOVE_OK;
 }
 
@@ -85,13 +88,16 @@ bool Axis::moveToDeg(float deg, float rpm) { return moveToSteps(degToSteps(deg),
 bool Axis::run(int dir, float rpm) {
   if (!s_ || !en_) return false;
   setSpeed(rpm);
+  aimed_ = false;
   return (dir > 0 ? s_->runForward() : s_->runBackward()) == MOVE_OK;
 }
 
 void Axis::stopSoft() {
+  aimed_ = false;
   if (s_) s_->stopMove();
 }
 void Axis::stopNow() {
+  aimed_ = false;
   if (s_) s_->forceStop();
 }
 bool Axis::running() const { return s_ && s_->isRunning(); }
@@ -101,6 +107,7 @@ void Axis::enable() {
   en_ = true;
 }
 void Axis::disable() {
+  aimed_ = false;
   if (s_) {
     s_->forceStop();
     s_->disableOutputs();
@@ -109,6 +116,7 @@ void Axis::disable() {
 }
 
 void Axis::setZeroHere(int32_t offsetSteps) {
+  aimed_ = false;
   if (s_) s_->setCurrentPosition(-offsetSteps);
 }
 

@@ -19,7 +19,7 @@ static const char HELP[] =
     "track start | track stop      sun tracking on/off\n"
     "move az <deg> | move el <deg> manual absolute mirror move (overrides tracking)\n"
     "jog az <+-deg> | jog el <+-deg>  manual relative move\n"
-    "target [az <deg> | el <deg>]  receiver direction from this mirror\n"
+    "target [az <deg> | dist <m> | h <m>]   receiver: direction, distance, height of its middle\n"
     "sun                           sun position and the mirror pose it needs\n"
     "gps | gps raw on|off          GPS status / raw NMEA echo\n"
     "time                          GPS, RTC and active time\n"
@@ -68,14 +68,20 @@ static int axisArg(const String& s) {
 
 static String f1(float v) { return String(v, 1); }
 
+static String receiverText() {
+  return "receiver bearing " + f1(cfg.tgtAz) + ", " + String(cfg.tgtDist, 2) + " m away, " + String(cfg.tgtH, 2) +
+         " m high (" + f1(fabsf(receiverAlt())) + (receiverAlt() < 0 ? " deg down" : " deg up") + " from the mirror)";
+}
+
 static void cmdStatus(Reply& r) {
-  float b, e, sa, sl;
-  mirrorNow(b, e);
+  float b, e, sa, sl, ja = axes[AZ].posDeg(), je = axes[EL].posDeg();
+  mirrorFacing(ja, je, b, e);
   r.line(String("state   ") + stateName(ctrlState()) + "  (" + ctrlMsg() + ")");
   r.line(String("homed   az ") + (homed[AZ] ? "yes" : "no") + ", el " + (homed[EL] ? "yes" : "no") +
          "   drivers " + (axes[AZ].enabled() ? "on" : "off") + "/" + (axes[EL].enabled() ? "on" : "off"));
-  r.line("mirror  bearing " + f1(b) + "  elevation " + f1(e));
-  r.line("target  bearing " + f1(cfg.tgtAz) + "  elevation " + f1(cfg.tgtEl));
+  r.line("joints  azimuth " + f1(ja) + " (0 to " + f1(azMaxDeg()) + ")  elevation " + f1(wrap180(je)));
+  r.line("glass   faces bearing " + f1(b) + "  height " + f1(e));
+  r.line("target  " + receiverText());
   if (sunNow(sa, sl)) r.line("sun     azimuth " + f1(sa) + "  altitude " + f1(sl));
   else r.line("sun     unknown (needs time and location)");
   double u;
@@ -146,23 +152,26 @@ static void cmdRtc(String* t, int n, Reply& r) {
 
 static void cmdTarget(String* t, int n, Reply& r) {
   if (n >= 3) {
-    int ax = axisArg(t[1]);
-    if (ax < 0) return r.fail("use: target az <deg> | target el <deg>");
+    const char* key = is(t[1], "az") ? "tgt.az" : is(t[1], "dist") ? "tgt.dist" : is(t[1], "h") ? "tgt.h" : nullptr;
+    if (!key) return r.fail("use: target az <deg> | target dist <m> | target h <m>");
     String err;
-    if (!settingsSet(ax == AZ ? "tgt.az" : "tgt.el", t[2], err)) return r.fail(err);
+    if (!settingsSet(key, t[2], err)) return r.fail(err);
     ctrlRetrack();
   }
-  r.msg = "receiver bearing " + f1(cfg.tgtAz) + ", elevation " + f1(cfg.tgtEl);
+  r.msg = receiverText();
 }
 
 static void cmdSun(Reply& r) {
   float az, alt;
   if (!sunNow(az, alt)) return r.fail("unknown: needs valid time and a GPS location");
   r.line("sun     azimuth " + f1(az) + "  altitude " + f1(alt));
-  float b, e;
+  float ja, je, b, e;
   String why;
-  if (mirrorForSun(az, alt, b, e, why)) r.line("mirror  needs bearing " + f1(b) + "  elevation " + f1(e));
-  else r.line("mirror  " + why);
+  if (jointsForSun(az, alt, ja, je, why)) {
+    mirrorFacing(ja, je, b, e);
+    r.line("glass   must face bearing " + f1(b) + "  height " + f1(e));
+    r.line("joints  azimuth " + f1(ja) + "  elevation " + f1(wrap180(je)));
+  } else r.line("mirror  " + why);
   r.msg = "sun " + f1(az) + " / " + f1(alt);
 }
 
@@ -176,7 +185,7 @@ static void cmdSet(String* t, int n, Reply& r) {
   String err;
   if (!settingsSet(key, t[2], err)) return r.fail(err);
   if (ax >= 0) axes[ax].applyConfig();
-  if (key.startsWith("tgt.")) ctrlRetrack();
+  if (key.startsWith("tgt.") || key == "mir.h" || key == "az.trim") ctrlRetrack();
   String v;
   settingsGet(key, v);
   r.msg = key + " = " + v;
@@ -261,14 +270,7 @@ void runCommand(const String& line, bool fromWeb, Reply& r) {
     int ax = n >= 3 ? axisArg(t[1]) : -1;
     float v;
     if (ax < 0 || !toFloat(t[2], v)) return r.fail(String("use: ") + c + " az <deg> | " + c + " el <deg>");
-    float b, e;
-    mirrorNow(b, e);
-    bool ok;
-    if (is(c, "move")) {
-      ok = ax == AZ ? ctrlMove(v, NAN, m) : ctrlMove(NAN, v, m);
-    } else {
-      ok = ax == AZ ? ctrlJogAz(v, m) : ctrlMove(NAN, e + v, m);
-    }
+    bool ok = is(c, "move") ? ctrlMove(ax, v, m) : ctrlJog(ax, v, m);
     if (!ok) return r.fail(m);
     r.msg = m;
   } else if (is(c, "target")) {
@@ -344,19 +346,20 @@ String statusJson() {
   const char* src;
   bool tv = timeNow(u, src);
   GpsInfo g = gpsInfo();
-  float sa = 0, sl = 0, b, e;
+  float sa = 0, sl = 0;
   bool sv = sunNow(sa, sl);
-  mirrorNow(b, e);
   String lat = g.everFix ? String(g.lat, 6) : String("null");
   String lon = g.everFix ? String(g.lon, 6) : String("null");
-  char buf[768];
+  char buf[896];
   snprintf(buf, sizeof buf,
            "{\"t\":%.0f,\"tz\":%g,\"gps\":{\"fix\":%d,\"sat\":%u,\"age\":%.1f},\"ts\":\"%s\",\"ta\":\"%s\","
            "\"st\":\"%s\",\"msg\":\"%s\",\"homed\":%d,\"en\":%d,\"sv\":%d,\"sun\":[%.2f,%.2f],"
-           "\"mir\":[%.2f,%.2f],\"tgt\":[%.1f,%.1f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s,\"mv\":%d}",
+           "\"mir\":[%.2f,%.2f],\"set\":[%.2f,%.2f],\"azm\":%.1f,\"trim\":%g,\"tgt\":[%.1f,%.2f],\"rcv\":[%.3f,%.3f,%.3f,%.3f,%.3f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s,\"mv\":%d}",
            tv ? u : 0.0, cfg.tz, g.fix, (unsigned)g.sats, g.ageS < 0 ? 0 : g.ageS, timeSourceName(cfg.timeSource),
            tv ? src : "NONE", stateName(ctrlState()), jsonEscape(ctrlMsg()).c_str(), homed[AZ] && homed[EL],
-           axes[AZ].enabled() && axes[EL].enabled(), sv, sa, sl, b, e, cfg.tgtAz, cfg.tgtEl,
+           axes[AZ].enabled() && axes[EL].enabled(), sv, sa, sl, axes[AZ].posDeg(),
+           axes[EL].posDeg(), axes[AZ].targetDeg(), axes[EL].targetDeg(), azMaxDeg(), cfg.azTrim, cfg.tgtAz, receiverAlt(),
+           cfg.tgtDist, cfg.tgtH, cfg.tgtDia, cfg.tgtLen, cfg.mirH,
            jsonEscape(cfg.unitId).c_str(), lat.c_str(), lon.c_str(),
            axes[AZ].running() || axes[EL].running());
   return buf;

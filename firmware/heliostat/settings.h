@@ -18,7 +18,11 @@ struct Settings {
   float azTrim, azMargin;
   float homeSeek, homeCross, homeLimit, homeWidth, homeTol;
   bool homeBoot;
-  float tgtAz, tgtEl;  // receiver direction from this mirror
+  // Receiver as seen from this heliostat. Metres; heights are above the level
+  // the base stands on.
+  float tgtAz, tgtDist, tgtH;  // bearing, pole centre to cylinder centre, middle of the cylinder
+  float tgtDia, tgtLen;        // cylinder size, only used to judge and draw the beam
+  float mirH;                  // elevation axle (mirror centre)
   String webUser, webPass, apSsid, apPass;
 };
 

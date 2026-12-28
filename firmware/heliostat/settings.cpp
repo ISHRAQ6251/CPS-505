@@ -41,7 +41,11 @@ static const KeyDef KEYS[] = {
     {"home.tol", K_FLOAT, &cfg.homeTol, 5, 100, 40},
     {"home.boot", K_BOOL, &cfg.homeBoot, 0, 1, 1},
     {"tgt.az", K_FLOAT, &cfg.tgtAz, 0, 360, 180},
-    {"tgt.el", K_FLOAT, &cfg.tgtEl, -90, 90, 10},
+    {"tgt.dist", K_FLOAT, &cfg.tgtDist, 0.5, 10, 5},
+    {"tgt.h", K_FLOAT, &cfg.tgtH, 0, 10, 1.5},
+    {"tgt.dia", K_FLOAT, &cfg.tgtDia, 0.05, 3, 0.4},
+    {"tgt.len", K_FLOAT, &cfg.tgtLen, 0.05, 3, 0.5},
+    {"mir.h", K_FLOAT, &cfg.mirH, 0.3, 5, 0.87},
 };
 static constexpr size_t NKEYS = sizeof(KEYS) / sizeof(KEYS[0]);
 
@@ -101,6 +105,25 @@ void settingsBegin() {
   cfg.apPass = prefs.getString("wifi.pass", DEF_AP_PASS);
 }
 
+// The receiver must be physically possible: its bottom above the ground, its
+// side clear of the turning mirror. Only checked against the value being changed.
+static bool receiverFits(const void* p, float v, String& err) {
+  const float CLEAR = 0.3f, EPS = 0.0005f;  // m, mirror corner to pole centre plus a little air
+  float h = p == &cfg.tgtH ? v : cfg.tgtH, len = p == &cfg.tgtLen ? v : cfg.tgtLen;
+  float dist = p == &cfg.tgtDist ? v : cfg.tgtDist, dia = p == &cfg.tgtDia ? v : cfg.tgtDia;
+  if ((p == &cfg.tgtH || p == &cfg.tgtLen) && h < len / 2 - EPS) {
+    err = p == &cfg.tgtH ? "receiver height must be at least " + String(len / 2, 2) + " m, or the cylinder reaches below the ground"
+                         : "cylinder height can be at most " + String(h * 2, 2) + " m here, or it reaches below the ground; raise the receiver first";
+    return false;
+  }
+  if ((p == &cfg.tgtDist || p == &cfg.tgtDia) && dist < dia / 2 + CLEAR - EPS) {
+    err = p == &cfg.tgtDist ? "receiver distance must be at least " + String(dia / 2 + CLEAR, 2) + " m, or the cylinder touches the mirror"
+                            : "cylinder diameter can be at most " + String((dist - CLEAR) * 2, 2) + " m here, or it touches the mirror; move the receiver away first";
+    return false;
+  }
+  return true;
+}
+
 bool settingsSet(const String& key, const String& value, String& err) {
   const KeyDef* k = findKey(key);
   if (!k) return err = "unknown key '" + key + "' (try: config)", false;
@@ -109,7 +132,8 @@ bool settingsSet(const String& key, const String& value, String& err) {
       char* end;
       float v = strtof(value.c_str(), &end);
       if (end == value.c_str() || *end) return err = "not a number", false;
-      if (v < k->mn || v > k->mx) return err = "out of range " + fmtNum(k->mn) + ".." + fmtNum(k->mx), false;
+      if (!(v >= k->mn && v <= k->mx)) return err = "out of range " + fmtNum(k->mn) + ".." + fmtNum(k->mx), false;
+      if (!receiverFits(k->ptr, v, err)) return false;
       *(float*)k->ptr = v;
       prefs.putFloat(k->key, v);
       break;

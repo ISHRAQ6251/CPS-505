@@ -262,7 +262,7 @@ One module per axis. Only **DOUT** is used; leave **AOUT** empty.
 
 - **Magnet:** the **south pole** must face the printed side of the sensor. The other pole won't trigger it.
 - **Where to mount it:** put the magnet on the large **80T pulley side**, not on the motor. The motor turns four times per mirror turn, so it would give four false homes.
-- **Azimuth home:** the mirror faces **true north** when the magnet is centred on the sensor.
+- **Azimuth home:** the glass side of the mirror faces **true north** when the magnet is centred on the sensor. The azimuth motor on the pole is then on the south side.
 - **Elevation home:** the mirror is **upright** when the magnet is centred on the sensor.
 - **Adjusting:** turn the small trimmer until the module's LED changes only when the magnet is close.
 

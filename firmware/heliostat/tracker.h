@@ -15,10 +15,16 @@ bool ctrlEngage(String& msg);
 bool ctrlHome(bool az, bool el, String& msg);
 bool ctrlTrackStart(String& msg);
 void ctrlTrackStop();
-// Manual mirror move to an absolute bearing / elevation (degrees). NAN = keep axis.
-bool ctrlMove(float bearing, float elev, String& msg);
-// Relative azimuth move in axis degrees (no wrap-around through north).
-bool ctrlJogAz(float delta, String& msg);
+// Manual joint moves in degrees (see motion.h). Azimuth is refused outside
+// 0 .. azMaxDeg(). Elevation has no limit: ctrlMove takes the shortest way to
+// the angle, ctrlJog turns exactly by delta, even by several turns.
+bool ctrlMove(uint8_t axis, float deg, String& msg);
+bool ctrlJog(uint8_t axis, float delta, String& msg);
+// Height of the receiver's centre above the horizon, seen from the mirror's centre (deg).
+float receiverAlt();
+// Largest azimuth joint angle. Stops short of a full turn by az.margin, and by
+// at least the home magnet's half width, so the magnet can only mean "home".
+float azMaxDeg();
 // Re-aim at once if tracking (after the receiver direction changes).
 void ctrlRetrack();
 
@@ -29,7 +35,7 @@ bool ctrlBusyHoming();
 
 // Latest sun position (updated every second when time and location are known).
 bool sunNow(float& az, float& alt);
-// Mirror pose as bearing (deg, 0 = north, clockwise) and elevation (deg, 0 = upright).
-void mirrorNow(float& bearing, float& elev);
-// Mirror normal for the current sun and receiver: bearing/elevation. False if unavailable.
-bool mirrorForSun(float sunAz, float sunAlt, float& bearing, float& elev, String& why);
+// Where the glass really faces: compass bearing, and height above the horizon.
+void mirrorFacing(float azJoint, float elJoint, float& bearing, float& alt);
+// Joint angles that send the sun to the receiver. False if unavailable.
+bool jointsForSun(float sunAz, float sunAlt, float& az, float& el, String& why);

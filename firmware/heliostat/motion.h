@@ -1,7 +1,11 @@
 // Stepper axes on top of FastAccelStepper (step pulses generated in hardware,
 // so Wi-Fi and the web server cannot disturb them). Angles are output-shaft
-// (mirror) degrees after the 4:1 gearing. Azimuth 0 = magnet centre = north
-// (+ az.trim), positive = clockwise from above. Elevation 0 = mirror upright.
+// (joint) degrees after the 4:1 gearing, as in the CAD model:
+//   azimuth   turns the whole yoke on the pole. 0 = magnet centre = glass faces
+//             north (+ az.trim), positive = clockwise from above. The cables
+//             cross this joint, so it stays inside one turn.
+//   elevation turns the mirror in the yoke. 0 = upright, 90 = glass faces the
+//             sky, 180 = upright facing backwards. No cables, no limit.
 #pragma once
 #include <Arduino.h>
 #include <FastAccelStepper.h>
@@ -12,6 +16,7 @@ class Axis {
   void begin(uint8_t index);
   float stepsPerDeg() const;
   float posDeg() const;
+  float targetDeg() const;                    // where the current move ends (= position when idle)
   int32_t posSteps() const;
   int32_t degToSteps(float deg) const;
   bool moveToDeg(float deg, float rpm = 0);   // rpm 0 = configured speed
@@ -37,6 +42,8 @@ class Axis {
   uint8_t ms_ = 16;
   bool inv_ = false;
   bool en_ = false;
+  bool aimed_ = false;                        // tgt_ belongs to the move in progress
+  int32_t tgt_ = 0;
   FastAccelStepper* s_ = nullptr;
 };
 

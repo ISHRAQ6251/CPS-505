@@ -24,7 +24,9 @@ The single unit must be replicable to hundreds or thousands of units aimed at th
 - Two stepper motors: one for elevation, one for azimuth (360-degree rotation).
 - The sun's position is calculated, not sensed: GPS module for location, RTC module for time.
 - **The mirror does not point at the sun.** Its normal must bisect the directions to the sun and to the receiver. With unit vectors from the mirror, `s` to the sun and `t` to the receiver: `n = (s + t) / |s + t|`. The axis angles come from `n`.
-- Therefore the firmware also needs the receiver's direction from the mirror (azimuth and elevation, or relative position). GPS accuracy (metres) is too coarse to derive this at small scale, so it must be measured or calibrated.
+- Therefore the firmware also needs the receiver's position. It is entered per unit (user decision 2026-12-28) as **bearing**, **horizontal distance** from the centre of the pole to the centre of the receiver, and **height of the middle of the receiver** above the level the heliostat's base stands on, in metres. The receiver is a **cylinder**, and the beam is aimed at its middle. GPS accuracy (metres) is too coarse to derive any of this, so it must be measured.
+  - Height angle used for aiming: `atan2(tgt.h - mir.h, tgt.dist)` (`receiverAlt()` in `tracker.cpp`), where `mir.h` is the height of the mirror's centre, 0.87 m from the CAD model. If the base plate does not stand on the level the receiver height is measured from, correct `mir.h`.
+  - At short range, errors in these measurements matter: 5 cm of height at 5 m is about 0.6 deg of beam.
 
 ## Sun position: SolTrack library
 
@@ -64,7 +66,7 @@ Arduino sketch in `firmware/heliostat/`; all files in the folder belong to it.
 | `motion.*` | `Axis` wrapper on FastAccelStepper (degrees to steps, microstep pins, enable), debounced Hall inputs |
 | `homing.*` | Homing state machine (magnet centre = 0; elevation, then azimuth) |
 | `timekeeping.*` | TinyGPSPlus, DS3231, selectable time source, RTC update on lock, calendar maths |
-| `tracker.*` | Controller states, SolTrack sun position, mirror-normal maths, night parking, manual moves |
+| `tracker.*` | Controller states, SolTrack sun position, choice of joint pose, night parking, manual joint moves |
 | `commands.*` | The one command parser (serial + web), status and config JSON |
 | `webui.*` | Wi-Fi access point, async web server, login sessions, API |
 | `web_page.h` | Generated, gzipped `web/index.html` (`python tools/build_web.py`) |
@@ -139,10 +141,21 @@ Valid for 1/16 microstepping and 4:1 gearing:
 - **Azimuth** (the user also calls it the z-axis): wires pass through it, so its **total travel span is 360 deg** (confirmed by the user 2026-12-25). The firmware tracks azimuth position relative to home and refuses any move outside the window, including homing and manual jog moves. The range runs **clockwise from home** seen from above (confirmed 2026-12-25).
   - **Window layout: home at one end** (confirmed by the user 2026-12-25). The window runs from 0 (home) to 360 deg in one direction, and the axis never goes below 0. Wherever the axis is at power-up, searching toward negative reaches the magnet within 360 deg without leaving the window, so homing never has to guess a direction. That resolves the power-up ambiguity.
   - **Home faces true north** (bearing 0 deg). Every unit is installed that way (user decision 2026-12-25), so the azimuth position equals the compass bearing: position p deg clockwise from home = bearing p. Keep a small trim constant (default 0) in config, to correct installation error later if needed. Use true north, not magnetic north. Check the local magnetic declination if aligning with a compass.
-  - Usable tracking range is slightly less than 360 deg, from `+m` to `360 - m`. The margin `m` covers the half magnet width plus the homing overshoot, so centring never pushes the cable past its limit.
-  - Consequence: the window ends at north, so the mirror normal can never point near due north. Place each unit so its normal never needs a bearing near 0 deg. In the northern hemisphere that means putting the receiver south of the heliostats, as in a north-field tower plant. The firmware must refuse targets inside the margin and report them.
+  - Usable range: 0 to `azMaxDeg()` (357 deg by default).
+  - Consequence: positions from `360 - gap` to 360 are never used. The gap is `az.margin`, or half the measured azimuth magnet width + 2 deg if that is larger, so the axis can never park on the magnet at the far end and mistake it for home. Position 0 itself is allowed. **Every direction can still be reached**, north included, by tipping the mirror over the top (see Tracking behaviour), so the receiver may be on any side.
 - **Elevation:** no wires cross it, so it may rotate freely with no travel limit. Home (magnet centre) = mirror upright, its normal horizontal, at 0 deg altitude, pointing along the azimuth bearing. Confirmed fully free 2026-12-25.
 - **X driver = azimuth, Y driver = elevation** (confirmed 2026-12-25).
+
+## Mechanism (from the CAD model)
+
+Read from the user's Fusion 360 file "Animation" on 2026-12-28, over Fusion's local MCP connector (`http://127.0.0.1:27182/mcp`, read-only scripts). Model axes: Z up, glass faces -Y at home. In world terms -Y = north, +X = west.
+
+- Two revolute joints, no limits set in CAD. **Azimuth:** vertical axis through the pole, on a thrust bearing 63 cm above the base plate. It turns the whole yoke, including the elevation motor, so that motor's cable crosses this joint and causes the 360 deg limit. **Elevation:** horizontal axis 86.55 cm up, through the centre of the mirror, in two KP08 bearings. No cable crosses it.
+- Mirror: 338 x 338 mm, one reflecting side, in a 350 mm frame. The frame clears the yoke by about 14 mm at the bottom, so it can turn all the way round.
+- **At home (0, 0) the mirror is upright and the glass faces north** (confirmed by the user 2026-12-28). The azimuth motor on the pole is then on the **south** side and the elevation belt drive on the west arm.
+- Facing direction from the joints: height = asin(sin el); bearing = az + trim, plus 180 when cos el < 0.
+- In CAD both positive directions (azimuth clockwise from above, elevation tilting the glass up) are clockwise seen from the motor's shaft end. The real direction still depends on the coil wiring; use the invert settings.
+- The home sensors and magnets are not in the model.
 
 ## Tracking behaviour
 
@@ -160,8 +173,10 @@ Decided 2026-12-25:
 - Refraction: SolTrack gets fixed standard values, 101 kPa and about 25 C (298 K). No sensor.
 - Re-aim every **10 s**: compute the sun position, then the mirror normal, then move both axes.
 - Night: when the sun's altitude is below **5 deg**, go home and disable the drivers. Resume above 5 deg + `track.hyst`. Because the drivers were off overnight, the unit **re-homes before tracking resumes** (implemented 2026-12-25).
-- **North no-go handling:** if the required mirror normal falls inside the azimuth no-go zone, the firmware uses the equivalent pose (azimuth + 180, elevation = 180 - altitude, tilting over the top). This is possible because elevation turns freely, so tracking never stalls at the cable limit. Manual `move az` into the zone is still refused.
-- Elevation moves always take the equivalent angle nearest the current position, so the free axis never unwinds needlessly.
+- **Two joint poses** (rewritten 2026-12-28, `jointsForSun()` in `tracker.cpp`): the same glass direction is reached at (az, el), or with the yoke turned half round and the mirror tipped over the top at (az + 180, 180 - el). At least one is always inside the azimuth window.
+  - The first aim after tracking starts takes the pose with azimuth nearest 180 (middle of the window). After that the pose type is kept, and changes only when its azimuth leaves the window or the other pose needs more than 90 deg less travel. A change is a half-turn of the base, during which the beam leaves the receiver for a few seconds.
+  - Checked 2026-12-28 by compiling the real `tracker.cpp` on the PC: 3 latitudes, 12 receiver bearings, 3 receiver positions (0.5 m away at ground level, 5 m away and 1.5 m high, 3 m away and 10 m high), every 18th day of a year, one aim per minute (3.0 million aims). Beam error at most 0.04 deg (6 mm at the receiver), azimuth never outside the window, at most two half-turns in a day. At 23.8 N: none at all for the 5 m / 1.5 m receiver on any bearing; for the two extreme positions (looking steeply down or up) on up to 9 of 21 simulated days.
+- Tracking, parking and `move el` take the equivalent elevation nearest the current position. `jog el` turns exactly by the amount given, even by several turns.
 
 ## Homing
 
@@ -192,7 +207,7 @@ Designed 2026-12-25 and not yet implemented. USB serial at 115200, one command p
 - Grammar is `<noun> <verb> [args]`, using the same words as the web UI.
 - **One shared parser:** the web page sends the same command strings to `/api/cmd`, so serial and web behave the same. Commands marked *serial only* are rejected from the web.
 - `stop`, `!` and `release` are accepted at any moment, including mid-homing and mid-move. Other commands are rejected while homing, with `ERR busy homing`.
-- Angles are mirror-frame degrees. Azimuth is a compass bearing (0 = north = home, clockwise); elevation 0 = upright, 90 = facing straight up.
+- Angles of `move`, `jog` and `mir` are joint angles in degrees: azimuth = base, clockwise from home; elevation = mirror tilt, 0 upright, 90 glass up, 180 upright but facing backwards. `sun` is a direction: compass bearing and height above the horizon. `target` is a position (bearing, distance, height).
 
 | Command | Action |
 |---|---|
@@ -202,9 +217,9 @@ Designed 2026-12-25 and not yet implemented. USB serial at 115200, one command p
 | `home` / `home az` / `home el` | Home both axes (elevation, then azimuth) or one axis, finding the centre of the magnet. |
 | `track start` | Start sun tracking. Homes first if not homed. Needs valid time and location. |
 | `track stop` | Stop tracking and hold position. |
-| `move az <deg>` / `move el <deg>` | Manual absolute mirror move. Stops tracking (manual override). Azimuth is refused outside `[margin, 360 - margin]`. |
-| `jog az <±deg>` / `jog el <±deg>` | Relative manual move, same rules. |
-| `target az <deg>` / `target el <deg>` / `target` | Set or show the receiver's direction from this mirror. Saved in flash. |
+| `move az <deg>` / `move el <deg>` | Manual absolute **joint** move. Stops tracking (manual override). Azimuth = base angle clockwise from home, refused outside 0 to 357 (`360 - gap`). Elevation = mirror tilt, no limit, shortest way round. |
+| `jog az <±deg>` / `jog el <±deg>` | Relative joint move, added to the move in progress. Azimuth keeps its limit; elevation has none. |
+| `target az <deg>` / `target dist <m>` / `target h <m>` / `target` | Set or show the receiver's position: compass bearing, horizontal distance (0.5 to 10 m), height of the cylinder's middle (0 to 10 m). Saved in flash. |
 | `sun` | Sun azimuth and altitude, plus the mirror normal it implies right now. |
 | `gps` / `gps raw on\|off` | Fix, satellites, HDOP, latitude and longitude, fix age / raw NMEA echo. |
 | `time` | GPS time, RTC time, active source and mode. |
@@ -223,9 +238,9 @@ Setting keys (defaults in brackets):
 - Unit: `unit.id` [01].
 - Tracking: `track.interval` [10 s], `track.minalt` [5°], `track.hyst` [1°], `track.auto` [1, start tracking after boot].
 - Time: `time.source` [both], `rtc.auto` [1], `tz` [0, display-only UTC offset in hours].
-- Motion: `az.speed`, `el.speed` [motor rpm]; `az.accel`, `el.accel`; `az.ms`, `el.ms` [16]; `az.invert`, `el.invert` [0]; `az.trim` [0°, ±30]; `az.margin` [3°, north no-go margin].
+- Motion: `az.speed`, `el.speed` [motor rpm]; `az.accel`, `el.accel`; `az.ms`, `el.ms` [16]; `az.invert`, `el.invert` [0]; `az.trim` [0°, ±30]; `az.margin` [3°, gap kept before a full turn].
 - Homing: `home.seek` [15], `home.cross` [2] (motor rpm); `home.limit` [365°, search budget]; `home.width` [0 = no check; set it to the measured width after the first homing]; `home.tol` [40%]; `home.boot` [1, home after boot].
-- Receiver: `tgt.az` [180], `tgt.el` [10] (also set by `target`).
+- Receiver: `tgt.az` [180°], `tgt.dist` [5 m], `tgt.h` [1.5 m] (also set by `target`); `tgt.dia` [0.4 m], `tgt.len` [0.5 m] (cylinder size, used only by the page to judge and draw the beam); `mir.h` [0.87 m, height of the mirror's centre above the underside of the base plate; 0.3 to 5]. **Impossible positions are refused** (`receiverFits()` in `settings.cpp`, same rule in the page): `tgt.h` must be at least half of `tgt.len` (bottom above the ground), and `tgt.dist` at least half of `tgt.dia` + 0.3 m (clear of the mirror). The old `tgt.el` is gone; a unit that had it starts from the default distance and height.
 
 ## Web interface
 
@@ -248,7 +263,7 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/login` (form `u`, `p`) | Check credentials and set the session cookie. |
-| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]`, `tgt[az,el]`, `mv` (1 while either motor is moving; the page then polls every 250 ms). |
+| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]` (joint angles now; elevation counts on past 360), `set[az,el]` (where the current move ends), `azm` (azimuth limit), `trim` (north trim), `tgt[az,el]` (receiver direction from the mirror, elevation calculated), `rcv[dist,h,dia,len,mirh]` (metres), `mv` (1 while either motor is moving; the page then polls every 250 ms). |
 | `POST /api/cmd` (form field `c` = one command) | Runs through the shared parser. Returns `{ok,msg}`; `msg` includes the info lines. |
 | `GET /api/config` | All setting keys plus read-only info (lat, lon, sat, hdop, age, ssid, ip, clients, fw, up, heap). |
 
@@ -258,35 +273,38 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 
 1. Header: "Heliostat", unit ID, settings button (solid square-toothed gear).
 2. Masthead: local time in 12-hour `h:MM:SS AM/PM` (ticks between polls, offset by `tz`) and date; GPS lock (Locked or No fix, satellites, fix age) and **latitude and longitude**, left-aligned under the satellite count (marked "last" when the fix is lost). The GPS cell turns orange with no fix.
-3. **State and sky:** big state word plus a short message (orange band for manual, stopped, released or error) above a live panorama. Horizontal = bearing N-E-S-W-N, vertical = height above the horizon. It shows the sun, today's sun arc (approximate, computed in the page from latitude and date, for drawing only), the receiver on its tower, and the mirror normal (diamond, once homed). The dotted line is the great circle from sun to receiver; on aim, the mirror sits halfway. The sky goes black when the sun is down.
-4. **Live position:** the mirror's azimuth and elevation in large numerals, with the compass name, upright/tilted, and moving (orange) / holding / motors off / not homed. Polled every 1 s, every 250 ms while a motor moves.
+3. **State and live 3D view** (rebuilt 2026-12-28): big state word plus a short message (orange band for manual, stopped, released or error) above a WebGL drawing of the real unit, built from the CAD dimensions, turning with the reported joint angles.
+   - **One scene at true scale, shown in two panels.** *Mirror*: close-up of the mirror head, sun and beams. *Whole site, true scale*: ground, compass letters, heliostat, tower and orange cylinder at their real distance, height and size, with the distance written along the ground. The site camera zooms until everything fits. **Never move or resize the receiver to fit the picture:** the earlier version drew it 58 cm from the mirror, which put it on the ground for steep positions and made 5 m and 10 m look alike.
+   - The sun's beam is reflected off the drawn glass by the mirror law, so the picture shows where the light really goes: a solid beam when its middle lands on the cylinder, otherwise a dashed one with "Beam misses by N cm" (N° from 1 m up), or "Sun is behind the glass". In manual mode an orange frame shows where the handles will send the mirror.
+   - Sideways swipes turn the camera in both panels (vertical ones still scroll the page), double-tap resets it. It never moves the mirror. Until swiped, the camera steps aside by itself when the receiver would hide the mirror. Without WebGL the captions still work. The section goes dark when the sun is down.
+4. **Live position:** the two joint angles in large numerals, base azimuth and mirror elevation (−180..180°), with upright/tilted/tipped over, the azimuth limit, and moving (orange) / holding / motors off / not homed. Polled every 1 s, every 250 ms while a motor moves.
 5. Mode switch: **Receiver** or **Mirror, manual**.
-   - Receiver mode: the dial sets the receiver bearing (`target az`) and the slider its elevation (`target el`).
-   - Mirror mode: the same controls move the mirror directly (`move az|el`). An orange stripe warns that this stops tracking, and the north no-go zone is hatched on the dial. Dial, buttons and arrow keys stop at the no-go margin and **never wrap through north** (a wrap would swing the mirror almost a full turn).
-6. Dial: 360 one-degree ticks, labels every 30°, N/E/S/W, orange round handle outside the scale = set point, black triangle = mirror's actual azimuth, centre readout with a 16-point compass name. Also −10/−1/+1/+10 buttons, a number box and arrow keys.
-7. Elevation slider (custom, not a native range input): −10..90° in receiver mode, −90..90° in mirror mode, degree scale, same buttons and number box.
+   - Receiver mode: the dial sets the receiver bearing (`target az`); below it are entry rows for distance and height.
+   - Mirror mode: the controls set the **two real joints** (user decision 2026-12-28). The azimuth dial runs from 0 to the cable limit, which is hatched, and stops hard at both ends; it **never wraps through north**. The distance and height rows are replaced by a full-circle tilt dial, a side view with Front, Up, Back and Down, that turns without limit; the mirror turns the same way and as far as the dial did (`jog el`). A typed tilt goes the shortest way (`move el`). An orange stripe warns that this stops tracking. A refused command puts the handle back.
+6. Dial: 360 one-degree ticks, labels every 30°, N/E/S/W, orange round handle outside the scale = set point, black triangle = actual base angle (manual) or the bearing the glass faces (receiver), centre readout with a 16-point compass name. Also −10/−1/+1/+10 buttons, a number box and arrow keys.
+7. Receiver distance and height (receiver mode only): number box plus −0.1/−0.01/+0.01/+0.1 m buttons each, rounded to 1 cm. Out-of-range values are set to the nearest limit with a message; the limits include the two rules under Setting keys. A line below shows the resulting aim angle from the mirror.
 8. **Home mirror** (big black button) and Start/Stop tracking.
 9. Details list: sun, receiver, time source, homed, motors. Then the last few command replies. Every reply also appears briefly in a strip above the bottom bar (yellow, or orange for a refusal).
 10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error) or a motor is moving; **black** = stopped or idle (reads "STOPPED" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
 
 **Accidental-touch protection** (user request 2026-12-27; `grab()` in `web/index.html`). Keep these rules when changing the controls:
 
-- The dial and slider move only by their orange handle, and only after a finger rests on it for 220 ms (a buzz and a larger handle confirm the grab). A mouse grabs at once.
+- The dials move only by their orange handle, and only after a finger rests on it for 220 ms (a buzz and a larger handle confirm the grab). A mouse grabs at once.
 - Moving more than 9 px before that, a second finger, or a touch within 200 ms of page scrolling cancels the grab. Tapping elsewhere only shows a hint.
-- `touch-action: pan-y` lets the page scroll normally over both controls. Once a handle is held, `touchmove` is cancelled so the page stays still.
+- `touch-action: pan-y` lets the page scroll normally over the dials. Once a handle is held, `touchmove` is cancelled so the page stays still.
 - If the browser or phone interrupts a drag (`pointercancel`, app switch), the old value comes back and **nothing is sent**. Values are sent on release only, and only if changed.
 - STOP drops a held handle, so letting go cannot start a new move.
 - Empty number boxes are ignored, never sent as 0.
 
-**Haptics** (added 2026-12-25): every button and control taps; the dial and the elevation slider tick on **every 1° detent** (rate-limited to about 35/s). Patterns (lengthened 2026-12-25 because 6-12 ms pulses were not felt on the user's phone): tick 18 ms, tap 30 ms, release of a dial or slider 45 ms, Home/Track/Release 60 ms, STOP 90-50-90 ms, a command error 40-60-40-60-40 ms. Settings → System → "Test haptics" fires a pulse and says whether the browser supports vibration. Android uses the Vibration API. iPhones have no Vibration API, so the page toggles a hidden `<input switch>`, which gives the system tap on iOS 18 (one tap per event, no patterns). The settings panel has "Haptic feedback (this phone)", stored in the phone's localStorage.
+**Haptics** (added 2026-12-25): every button and control taps; the dials tick on **every 1° detent** (rate-limited to about 35/s). Patterns (lengthened 2026-12-25 because 6-12 ms pulses were not felt on the user's phone): tick 18 ms, tap 30 ms, release of a dial 45 ms, Home/Track/Release 60 ms, STOP 90-50-90 ms, a command error 40-60-40-60-40 ms. Settings → System → "Test haptics" fires a pulse and says whether the browser supports vibration. Android uses the Vibration API. iPhones have no Vibration API, so the page toggles a hidden `<input switch>`, which gives the system tap on iOS 18 (one tap per event, no patterns). The settings panel has "Haptic feedback (this phone)", stored in the phone's localStorage.
 
-**Settings panel** (gear; full-screen overlay; seven groups): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually as 24-hour UTC text `YYYY-MM-DD HH:MM:SS`), Motion, Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
+**Settings panel** (gear; full-screen overlay; eight groups): Tracking, Time (source, RTC auto, UTC offset, set RTC from GPS / from the phone's clock / manually as 24-hour UTC text `YYYY-MM-DD HH:MM:SS`), Motion, Receiver (cylinder diameter and height, height of the mirror's centre), Homing, Location (read-only), Network (read-only, with a note that credentials change over serial only), System (firmware, uptime, free memory, reboot). New settings are added there as the user asks, and each one is a row in the `SCH` array plus a key in the firmware.
 
 **Design language: editorial brutalism** (refined 2026-12-27). Paper `#f1efe8`, darker paper `#e3dfd3`, ink `#111`, signal orange `#ff4a0d` for STOP, handles, set points, alarms, manual override and switches that are on, and sun yellow `#ffc400` only for the sun and reply messages. Text on orange is ink, for contrast. 3px black rules separate main sections and frame controls; 1px grey rules divide items inside them. No rounded corners except the dial, sun and GPS dot; no shadows; no gradients except the warning hatch. Fonts: system serif for titles, state (italic) and big numerals; system sans in sentence case for labels and buttons; system monospace for the clock, coordinates, number entry and log. Confirmations use the page's own `<dialog>`, not browser pop-ups. Light theme only, for readability in sunlight. Mobile first, max width 560px, no sideways scroll down to 340px. The login page has a drawing of sun, mirror and receiver.
 
 **Lightweight rules**
 
-- One file. Embedded build: about 42 KB of HTML, **about 15 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
+- One file. Embedded build: about 58 KB of HTML, **about 23 KB gzipped**, served from flash with `Content-Encoding: gzip` and `Cache-Control: no-cache`.
 - **After any change to `web/index.html`, run `python tools/build_web.py`.** It strips the `MOCK-BEGIN`..`MOCK-END` block, forces `MOCK=false` and regenerates `firmware/heliostat/web_page.h`. Never edit `web_page.h` by hand.
 - Polling stops when the tab is hidden. There is no websocket and no continuous streaming of dial moves.
 - The web server must never delay step pulses. Approved 2026-12-25: generate steps in hardware with **FastAccelStepper** (ESP32 MCPWM/RMT, which also gives acceleration ramps), and run an async web server (**ESPAsyncWebServer**, ESP32Async fork) whose handlers only queue commands or copy a status snapshot.
@@ -309,7 +327,7 @@ Resolved questions are recorded in the decision log and in the sections above.
 
 1. Elevation: which motor direction tilts the mirror's normal upward? Can be settled on the bench; the firmware has a per-axis direction-invert setting.
 2. Magnet width on each axis, as an arc in degrees or in steps, for the homing sanity check. Can be measured by the first homing run.
-3. Receiver direction for each unit (bearing and elevation from the mirror, or distance and height): to be measured and entered over serial.
+3. Receiver position for each unit (bearing, distance, height of its middle) and the cylinder's real diameter and height: to be measured and entered on the page or over serial.
 4. (Resolved 2026-12-25: Wi-Fi is the ESP's own access point only.)
 5. (Resolved 2026-12-25: FastAccelStepper and ESPAsyncWebServer approved.)
 6. (Resolved 2026-12-25: first-boot defaults are set; see Web interface.)
@@ -347,3 +365,6 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-27: User reported the dial and slider still moved while scrolling. Cause: any swipe over them counted, and a gesture taken over by scrolling was still sent. Both now need a press-and-hold on the handle and cancel safely (see Accidental-touch protection). Checked with real touch input in headless Chrome, not yet on the user's phone. Manual mode no longer wraps through north.
 - 2026-12-27: Web page restyled: live sky panorama, larger type, sentence-case labels, reply strip, own dialogs, illustrated login.
 - 2026-12-28: Added `PINOUT.md`, the wiring guide for one unit. Pins unchanged.
+- 2026-12-28: Studied the Fusion 360 model. Control logic and page now use the two real joints: manual controls set joint angles, elevation turns without limit, every direction including north is reachable, and the pose is chosen to avoid half-turns. Previously `jog az` from home was refused inside the 3 deg margin, quick repeated jogs were lost, and the mirror could swing back and forth between poses near north. The sky panorama was replaced by a live 3D view, because the user found the picture hard to make sense of. Not yet run on the real unit.
+- 2026-12-28: Receiver is now a cylinder placed by bearing, distance and height instead of a direction angle (user request). User decisions: height = middle of the cylinder, range up to 10 m, metres, cylinder size adjustable in Settings. `tgt.el` and the elevation slider removed; `tgt.dist`, `tgt.h`, `tgt.dia`, `tgt.len`, `mir.h` added. Compiles; checked in simulation and headless Chrome, not on the real unit.
+- 2026-12-28: User reported the receiver drawn below ground for some values. Cause: for steep positions the cylinder was placed at the tower's hidden height. The 3D view now draws everything at true scale in two panels, and impossible receiver positions are refused. Also fixed: number boxes kept showing a rejected value, and the page's limits for acceleration and north trim differed from the firmware's. Checked with 1272 rendered combinations of position, size and camera angle; not on the real unit.

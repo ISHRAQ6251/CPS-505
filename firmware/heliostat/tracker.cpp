@@ -13,6 +13,7 @@ static bool trackAfterHome = false;
 static bool nightParking = false;
 static uint32_t lastTrackMs = 0, lastSunMs = 0;
 static bool trackDue = true;
+static bool freshAim = true;  // first aim after tracking starts: free choice of pose
 static bool sunValid = false;
 static float sunAzV = 0, sunAltV = 0;
 
@@ -52,37 +53,13 @@ bool sunNow(float& az, float& alt) {
 }
 
 // ---- geometry ----
-static float axisFromBearing(float bearing) { return wrap360(bearing - cfg.azTrim); }
-static bool inAzWindow(float axisDeg) { return axisDeg >= cfg.azMargin && axisDeg <= 360.0f - cfg.azMargin; }
-
-// Mirror normal (unit) = normalised sum of unit vectors to sun and receiver.
-// Returns axis targets: azimuth in [margin, 360 - margin], elevation in degrees.
-static bool solve(float sunAz, float sunAlt, float& axAz, float& axEl, String& why) {
-  const float D = DEG_TO_RAD;
-  float s[3] = {cosf(sunAlt * D) * sinf(sunAz * D), cosf(sunAlt * D) * cosf(sunAz * D), sinf(sunAlt * D)};
-  float t[3] = {cosf(cfg.tgtEl * D) * sinf(cfg.tgtAz * D), cosf(cfg.tgtEl * D) * cosf(cfg.tgtAz * D), sinf(cfg.tgtEl * D)};
-  float n[3] = {s[0] + t[0], s[1] + t[1], s[2] + t[2]};
-  float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-  if (len < 1e-3f) return why = "sun is directly opposite the receiver", false;
-  float bearing = wrap360(atan2f(n[0], n[1]) * RAD_TO_DEG);
-  float elev = asinf(n[2] / len) * RAD_TO_DEG;
-  axAz = axisFromBearing(bearing);
-  axEl = elev;
-  if (!inAzWindow(axAz)) {
-    // Same normal reached the other way round: azimuth + 180, elevation over the top.
-    axAz = wrap360(axAz + 180.0f);
-    axEl = 180.0f - elev;
-  }
-  return true;
+float azMaxDeg() {
+  float gap = cfg.azMargin;
+  if (homed[AZ]) gap = max(gap, min(homeWidthDeg[AZ] / 2 + 2, 45.0f));
+  return 360.0f - gap;
 }
-
-bool mirrorForSun(float sunAz, float sunAlt, float& bearing, float& elev, String& why) {
-  float a, e;
-  if (!solve(sunAz, sunAlt, a, e, why)) return false;
-  bearing = wrap360(a + cfg.azTrim);
-  elev = e;
-  return true;
-}
+float receiverAlt() { return atan2f(cfg.tgtH - cfg.mirH, cfg.tgtDist) * RAD_TO_DEG; }
+static bool inAzWindow(float a) { return a >= -0.01f && a <= azMaxDeg() + 0.01f; }
 
 // Elevation turns freely: pick the equivalent angle nearest the current one.
 static float nearestEl(float target) {
@@ -90,9 +67,42 @@ static float nearestEl(float target) {
   return target + 360.0f * roundf((cur - target) / 360.0f);
 }
 
-void mirrorNow(float& bearing, float& elev) {
-  bearing = wrap360(axes[AZ].posDeg() + cfg.azTrim);
-  elev = wrap180(axes[EL].posDeg());
+void mirrorFacing(float azJoint, float elJoint, float& bearing, float& alt) {
+  float e = elJoint * DEG_TO_RAD;
+  alt = asinf(constrain(sinf(e), -1.0f, 1.0f)) * RAD_TO_DEG;
+  bearing = wrap360(azJoint + cfg.azTrim + (cosf(e) < 0 ? 180.0f : 0.0f));
+}
+
+// The glass must face along n, halfway between the sun and the receiver. Two
+// joint poses do that: (az, el), and with the yoke turned half round and the
+// mirror tipped over the top, (az + 180, 180 - el). At least one of them is
+// always inside the azimuth window, so every direction can be reached.
+// - First aim: take the azimuth nearest the middle of the window (180), so the
+//   day's path rarely runs into the cable limit.
+// - After that, keep the pose type in use, and change only when its azimuth is
+//   out of the window or the other pose needs more than 90 deg less travel.
+bool jointsForSun(float sunAz, float sunAlt, float& az, float& el, String& why) {
+  const float D = DEG_TO_RAD;
+  float s[3] = {cosf(sunAlt * D) * sinf(sunAz * D), cosf(sunAlt * D) * cosf(sunAz * D), sinf(sunAlt * D)};
+  float ta = cfg.tgtAz * D, te = receiverAlt() * D;
+  float t[3] = {cosf(te) * sinf(ta), cosf(te) * cosf(ta), sinf(te)};
+  float n[3] = {s[0] + t[0], s[1] + t[1], s[2] + t[2]};
+  float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  if (len < 1e-3f) return why = "sun is directly opposite the receiver", false;
+  float alt = asinf(constrain(n[2] / len, -1.0f, 1.0f)) * RAD_TO_DEG;
+  float a = wrap360(atan2f(n[0], n[1]) * RAD_TO_DEG - cfg.azTrim);
+
+  float ca[2] = {a, wrap360(a + 180.0f)};
+  float ce[2] = {nearestEl(alt), nearestEl(180.0f - alt)};
+  float curAz = axes[AZ].targetDeg(), curEl = axes[EL].targetDeg();
+  float travel[2];
+  for (uint8_t i = 0; i < 2; i++) travel[i] = max(fabsf(ca[i] - curAz), fabsf(ce[i] - curEl));
+  uint8_t k = cosf(curEl * D) < 0 ? 1 : 0;
+  if (st != ST_TRACKING || freshAim) k = fabsf(ca[1] - 180.0f) < fabsf(ca[0] - 180.0f) ? 1 : 0;
+  else if (!inAzWindow(ca[k]) || (inAzWindow(ca[1 - k]) && travel[k] > travel[1 - k] + 90.0f)) k = 1 - k;
+  az = min(ca[k], azMaxDeg());
+  el = ce[k];
+  return true;
 }
 
 // ---- actions ----
@@ -158,7 +168,7 @@ bool ctrlTrackStart(String& m) {
   axes[AZ].enable();
   axes[EL].enable();
   st = ST_TRACKING;
-  trackDue = true;
+  trackDue = freshAim = true;
   msg = "starting";
   return m = "tracking", true;
 }
@@ -181,42 +191,37 @@ static bool checkAxisReady(uint8_t ax, String& m) {
   return true;
 }
 
-bool ctrlMove(float bearing, float elev, String& m) {
-  if (homeBusy()) return m = "busy homing", false;
-  bool doAz = !isnan(bearing), doEl = !isnan(elev);
-  float axAz = 0;
-  if (doAz) {
-    if (!checkAxisReady(AZ, m)) return false;
-    axAz = axisFromBearing(bearing);
-    if (!inAzWindow(axAz))
-      return m = "bearing inside the north no-go zone (allowed " + String(wrap360(cfg.azMargin + cfg.azTrim), 1) +
-                 " to " + String(wrap360(360 - cfg.azMargin + cfg.azTrim), 1) + " deg clockwise)",
-             false;
-  }
-  if (doEl && !checkAxisReady(EL, m)) return false;
+static void manualMove(uint8_t axis, float deg) {
   trackAfterHome = false;
   nightParking = false;
-  if (doAz) axes[AZ].moveToDeg(axAz);
-  if (doEl) axes[EL].moveToDeg(nearestEl(elev));
+  axes[axis].moveToDeg(deg);
   st = ST_MANUAL;
   msg = "tracking overridden";
-  m = "moving";
-  if (doAz) m += " az " + String(wrap360(bearing), 1);
-  if (doEl) m += " el " + String(elev, 1);
+}
+
+static bool azAllowed(float deg, String& m) {
+  if (inAzWindow(deg)) return true;
+  m = "azimuth must stay between 0 and " + String(azMaxDeg(), 0) + " deg (cable limit)";
+  return false;
+}
+
+bool ctrlMove(uint8_t axis, float deg, String& m) {
+  if (homeBusy()) return m = "busy homing", false;
+  if (!checkAxisReady(axis, m)) return false;
+  if (axis == AZ && !azAllowed(deg, m)) return false;
+  manualMove(axis, axis == AZ ? deg : nearestEl(deg));
+  m = String(axis == AZ ? "azimuth to " : "elevation to ") + String(deg, 1) + " deg";
   return true;
 }
 
-bool ctrlJogAz(float delta, String& m) {
+bool ctrlJog(uint8_t axis, float delta, String& m) {
   if (homeBusy()) return m = "busy homing", false;
-  if (!checkAxisReady(AZ, m)) return false;
-  float target = axes[AZ].posDeg() + delta;
-  if (!inAzWindow(target)) return m = "would leave the azimuth range (no-go zone or cable limit)", false;
-  trackAfterHome = false;
-  nightParking = false;
-  axes[AZ].moveToDeg(target);
-  st = ST_MANUAL;
-  msg = "tracking overridden";
-  m = "jog az " + String(delta, 1);
+  if (!checkAxisReady(axis, m)) return false;
+  // Add to the move in progress, so quick repeated jogs are not lost.
+  float target = axes[axis].targetDeg() + delta;
+  if (axis == AZ && !azAllowed(target, m)) return false;
+  manualMove(axis, target);
+  m = String(axis == AZ ? "azimuth " : "elevation ") + (delta < 0 ? "" : "+") + String(delta, 1) + " deg";
   return true;
 }
 
@@ -249,12 +254,13 @@ static void doTrackStep() {
   }
   float axAz, axEl;
   String why;
-  if (!solve(az, alt, axAz, axEl, why)) {
+  if (!jointsForSun(az, alt, axAz, axEl, why)) {
     msg = why;
     return;
   }
+  freshAim = false;
   axes[AZ].moveToDeg(axAz);
-  axes[EL].moveToDeg(nearestEl(axEl));
+  axes[EL].moveToDeg(axEl);
   msg = "every " + String(cfg.trackInterval, 0) + " s";
 }
 
@@ -273,7 +279,7 @@ void trackerTick() {
       if (trackAfterHome) {
         trackAfterHome = false;
         st = ST_TRACKING;
-        trackDue = true;
+        trackDue = freshAim = true;
         msg = "starting";
       } else {
         st = ST_IDLE;
