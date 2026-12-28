@@ -240,7 +240,9 @@ The drivers may switch on for a moment before the firmware starts. To prevent it
 
 ## Home sensors
 
-One module per axis. Only **DOUT** is used; leave **AOUT** empty.
+One module per axis. Only **DOUT** is used; leave **AOUT** empty. The board labels them **D0** and **A0**.
+
+Header order, with the parts facing you and the pins pointing down, left to right: **A0, D0, GND, VCC**.
 
 ```text
                       ┌──────────────┐
@@ -264,10 +266,10 @@ One module per axis. Only **DOUT** is used; leave **AOUT** empty.
 - **Where to mount it:** put the magnet on the large **80T pulley side**, not on the motor. The motor turns four times per mirror turn, so it would give four false homes.
 - **Azimuth home:** the glass side of the mirror faces **true north** when the magnet is centred on the sensor. The azimuth motor on the pole is then on the south side.
 - **Elevation home:** the mirror is **upright** when the magnet is centred on the sensor.
-- **Adjusting:** turn the small trimmer until the module's LED changes only when the magnet is close.
+- **Adjusting:** this module has no trimmer. Move the magnet or the sensor until the switch LED (next to A0) changes only when the magnet is close. The other LED (next to VCC) only shows power.
 
 > [!NOTE]
-> The shop lists this module for 2.3 to 5.3 V, but many 3144 sensor chips are specified for 4.5 V and up. If the LED doesn't react to the magnet at 3.3 V, power the module from 5 V **and** put a level shifter between DOUT and the ESP32.
+> The shop lists this module for 2.3 to 5.3 V, but many 3144 sensor chips are specified for 4.5 V and up. If the switch LED doesn't react to the magnet at 3.3 V, power the module from 5 V **and** put a level shifter between DOUT and the ESP32.
 
 ## Check before power-on
 
@@ -306,4 +308,4 @@ Then test one part at a time over USB serial (115200 baud, line ending Newline):
 | RTC not found | SDA on 21, SCL on 14, 3.3 V, GND |
 | No GPS data (`gps raw on` prints nothing) | TX and RX swapped, or no power |
 | GPS data but no fix | Take the antenna outdoors and wait |
-| Homing never finds the magnet | Magnet pole reversed, magnet too far away, trimmer setting, DOUT wire |
+| Homing never finds the magnet | Magnet pole reversed, magnet too far away, DOUT wire |
