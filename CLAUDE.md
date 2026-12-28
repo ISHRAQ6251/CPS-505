@@ -80,6 +80,8 @@ Installed library versions on the user's PC: FastAccelStepper 2.0.2, RTClib 2.1.
 
 ## Pinout
 
+The bench wiring guide is `PINOUT.md` (tables, drawings, current limit, checklist). **Update it together with this section and `config.h` whenever a pin or connection changes.**
+
 Current pin map. Since 2026-12-25 the user allows any pin to change when that benefits the project or simplifies wiring, as long as it respects the ESP32-S3's limits (see the avoid list below). Record every change here and in the decision log, and tell the user so the wiring matches.
 
 | Signal | X driver | Y driver |
@@ -119,6 +121,7 @@ From the testing phase unless noted.
 - GPS: NEO-6M. RTC: DS3231 (I2C, temperature-compensated).
 - Home sensors: one Hall-effect module per axis. RoboticsBD "Hall Effect Sensor Switch Magnetic Detector Module" (ref RBD-0822): 3144 Hall switch plus LM393 comparator, with a trimmer pot for the threshold and an LED. Pins VCC, GND, AOUT, DOUT. Supply 2.3-5.3V. The retailer says DOUT goes LOW when the field trips it (active low) and only a **south pole** at the sensor's branded face triggers it. Its output stage (open-collector or push-pull) is not stated.
   - Power the modules from **3.3V**, not 5V, so DOUT never exceeds the ESP32's 3.3V input limit. Also enable `INPUT_PULLUP` on the pins.
+  - Unverified risk: many 3144 chips are specified for 4.5 V and up, although the shop lists the module for 2.3-5.3 V. If a sensor does not react at 3.3V, power it from 5V with a level shifter on DOUT.
   - The 3144 is a switch with hysteresis, not a linear sensor, so AOUT carries no useful field-strength gradient. Use DOUT only.
   - **Magnet placement:** on the output (80T) side of the gearing, so home is a mirror angle rather than one of four motor positions per output turn. Face the south pole at the sensor.
 
@@ -343,3 +346,4 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-26: Project short form corrected from CPS to CSP everywhere, including first-boot defaults: web login CSP / csp505, hotspot CSP-505 / csp50555. GitHub repo and local folder renamed to CSP-505. Units already flashed keep their old credentials in NVS until `factory reset` (or `web user` / `web pass` / `wifi ssid` / `wifi pass`).
 - 2026-12-27: User reported the dial and slider still moved while scrolling. Cause: any swipe over them counted, and a gesture taken over by scrolling was still sent. Both now need a press-and-hold on the handle and cancel safely (see Accidental-touch protection). Checked with real touch input in headless Chrome, not yet on the user's phone. Manual mode no longer wraps through north.
 - 2026-12-27: Web page restyled: live sky panorama, larger type, sentence-case labels, reply strip, own dialogs, illustrated login.
+- 2026-12-28: Added `PINOUT.md`, the wiring guide for one unit. Pins unchanged.
