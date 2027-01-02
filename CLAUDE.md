@@ -72,6 +72,8 @@ Arduino sketch in `firmware/heliostat/`; all files in the folder belong to it.
 | `web_page.h` | Generated, gzipped `web/index.html` (`python tools/build_web.py`) |
 | `SolTrack.h/.cpp` | Vendored SolTrack (LGPL v3); only change: `.ino` renamed to `.cpp` plus two includes |
 
+Bench test: `firmware/test_elevation/` is a separate sketch without libraries that sets up both drivers, then moves the Y driver 90 deg and back and the X driver 30 deg and back (20 rpm motor, 1/16 steps), so the movement shows which driver a motor is on. It replaces the main firmware until that is uploaded again. Keep its pins the same as `config.h`.
+
 **Concurrency rule:** everything that touches controller state runs while holding `AppLock`. `loop()` holds it for one tick at a time, and web handlers take it per request. Nothing inside the lock blocks or delays. `loop()` ends with `delay(1)`; step pulses come from hardware.
 
 **Build (Arduino IDE):** board **ESP32S3 Dev Module**, USB CDC On Boot **Enabled**, Flash Size **16MB**, PSRAM **OPI PSRAM**, Partition Scheme **16M Flash (3MB APP/9.9MB FATFS)**. The default 1.3 MB app partition is already 82 % full, so use the larger one.
@@ -100,7 +102,7 @@ Current pin map. Since 2026-12-25 the user allows any pin to change when that be
 | NEO-6M TX | GPIO 18 (ESP32 RX) |
 | NEO-6M RX | GPIO 17 (ESP32 TX) |
 
-- Driver RESET and SLEEP are tied together and pulled to 3.3V; they use no GPIO.
+- Driver RESET and SLEEP are tied together and pulled to 3.3V; they use no GPIO. **Without this link the motors go stiff or vibrate but do not turn** (happened 2026-12-29).
 - **RTC (DS3231, I2C): SDA = GPIO 21, SCL = GPIO 14.** Chosen 2026-12-25. Call `Wire.begin(21, 14)`, because the Arduino-ESP32 default I2C pins (8 and 9) are the Y driver's STEP and DIR. Power the DS3231 from 3.3V so its I2C pull-ups go to 3.3V.
 - **Hall home sensors (DOUT, active low, `INPUT_PULLUP`): azimuth on GPIO 1, elevation on GPIO 2.** Chosen 2026-12-25. AOUT is not used (see Homing).
 - Avoid for new hardware: 0, 3, 45, 46 (strapping); 19, 20 (native USB); 26-32 (flash/PSRAM); 33-37 (octal flash/PSRAM boards); 43, 44 (UART0).
@@ -180,6 +182,8 @@ Decided 2026-12-25:
 
 ## Homing
 
+**Library trap (found 2026-12-29):** in FastAccelStepper 2.0.2, `forceStop()` leaves a stop pending that cancels the next `runForward()` / `runBackward()` at once; only a move to a target clears it. Homing begins with a stop, so it sat at "seeking magnet" and never moved. `Axis::run()` therefore uses `moveTo()` with a far target, and `Axis::stopNow()` only stops a motor that is moving. Don't use `runForward()` / `runBackward()`. Homing also switches **both** drivers on at the start and reports "motor did not start" instead of waiting forever.
+
 A `home` command homes **elevation first, then azimuth** (decided 2026-12-25), so the mirror is upright while azimuth turns. Each axis has a Hall switch and a magnet at its home position.
 
 Per-axis sequence, as specified by the user 2026-12-25 (not yet built). **Home is the centre of the magnet on both axes.**
@@ -197,7 +201,16 @@ Rules:
 - Read DOUT with debouncing, for example several consistent samples. Do not use a blocking delay.
 - Every search phase has a step budget. If the magnet is not found within it, stop and report an error rather than spinning.
 - Azimuth homing must obey its travel limit. With home at the window's end, the seek always runs toward negative. The sequence above adapts to this: the excursions past the magnet's far side stay within the margin `m`.
-- Special case: the magnet already triggers at power-up. The axis is then at home or at the window's far end (the same bearing). Treat it as home, because the excursion either way is at most the margin.
+- Special case: the magnet already triggers at power-up. It is treated as home. **Known limit:** a unit turned by hand onto the magnet at the far end (a full turn from home) looks the same to the sensor, so homing would then set home one turn too far round. Unwind the cable before power-up.
+
+**Manual moves without homing** (user request 2026-12-29; `azRange()` in `tracker.cpp`, `azMagnetTick()` in `homing.cpp`):
+
+- `move` and `jog`, and the page's manual controls, work whether or not the axes are homed, and switch both drivers on if they are off. An axis whose driver was off counts as not homed. Still refused while homing runs (send `stop` first). Tracking still homes first.
+- Not homed, angles only count from where the axis stood at power-up or at `release` (which resets both counts to 0). They are not real directions.
+- Azimuth range when not homed: 180 deg either way from that start, so at most one turn in total. If it was homed earlier and not released since, the 0 to limit range still applies. Outside the range it may only turn back.
+- With the Hall sensor connected, an unhomed azimuth **stops at the magnet**, which marks both ends of the cable range, and refuses to go further that way (`azBlock`). At the far end it turns back 5 deg by itself, so that a restart cannot mistake that end for home. Homing uses the same direction memory, including after a homing was stopped while crossing the magnet.
+- **Without a working sensor only the 180 deg count protects the cable**, and a restart or `release` starts it again. Watch the cable.
+- Checked 2026-12-29 by running the real `tracker.cpp` and `homing.cpp` against a simulated axis and magnet: 60,000 random commands, stops, releases and restarts in 2,400 sessions; azimuth stayed within one turn plus the magnet crossing (-7.4 to 358.5 deg), and all 1,177 homings found the right home. Not on hardware.
 
 ## Command interface (serial)
 
@@ -211,14 +224,15 @@ Designed 2026-12-25 and not yet implemented. USB serial at 115200, one command p
 
 | Command | Action |
 |---|---|
-| `stop`, `!` | Halt both axes at once and cancel tracking, homing and moves. Drivers stay on, holding position. |
-| `release` | Stop, then disable both drivers so the axes turn freely by hand. Position becomes unknown, so the axes must be homed again. |
+| `stop`, `!` | Halt both axes at once and cancel tracking, homing and moves. Drivers stay as they are: on = holding position. After `release` they stay off, and the reply says "motors off, axes turn freely". `stop` never switches a motor on. |
+| `release` | Stop, then disable both drivers so the axes turn freely by hand. Position becomes unknown and both counts restart at 0; home again before tracking. |
 | `engage` | Re-enable the drivers (still unhomed). |
 | `home` / `home az` / `home el` | Home both axes (elevation, then azimuth) or one axis, finding the centre of the magnet. |
 | `track start` | Start sun tracking. Homes first if not homed. Needs valid time and location. |
 | `track stop` | Stop tracking and hold position. |
-| `move az <deg>` / `move el <deg>` | Manual absolute **joint** move. Stops tracking (manual override). Azimuth = base angle clockwise from home, refused outside 0 to 357 (`360 - gap`). Elevation = mirror tilt, no limit, shortest way round. |
+| `move az <deg>` / `move el <deg>` | Manual absolute **joint** move. Stops tracking (manual override). Works without homing (see Homing). Azimuth = base angle clockwise from home, refused outside 0 to 357 (`360 - gap`). Elevation = mirror tilt, no limit, shortest way round. |
 | `jog az <±deg>` / `jog el <±deg>` | Relative joint move, added to the move in progress. Azimuth keeps its limit; elevation has none. |
+| `test az` / `test el` | Motor test (also in Settings → Motion): turns one joint 20 deg at 5 rpm motor speed, counts the pulses really present on the STEP pin, and checks the EN and MS pin levels. The result, in the state message and on serial, tells a firmware or pin fault from a wiring, current or driver fault. |
 | `target az <deg>` / `target dist <m>` / `target h <m>` / `target` | Set or show the receiver's position: compass bearing, horizontal distance (0.5 to 10 m), height of the cylinder's middle (0 to 10 m). Saved in flash. |
 | `sun` | Sun azimuth and altitude, plus the mirror normal it implies right now. |
 | `gps` / `gps raw on\|off` | Fix, satellites, HDOP, latitude and longitude, fix age / raw NMEA echo. |
@@ -236,10 +250,10 @@ Designed 2026-12-25 and not yet implemented. USB serial at 115200, one command p
 Setting keys (defaults in brackets):
 
 - Unit: `unit.id` [01].
-- Tracking: `track.interval` [10 s], `track.minalt` [5°], `track.hyst` [1°], `track.auto` [1, start tracking after boot].
+- Tracking: `track.interval` [10 s], `track.minalt` [5°], `track.hyst` [1°], `track.auto` [1, start tracking after boot; only works with `home.boot` on].
 - Time: `time.source` [both], `rtc.auto` [1], `tz` [0, display-only UTC offset in hours].
 - Motion: `az.speed`, `el.speed` [motor rpm]; `az.accel`, `el.accel`; `az.ms`, `el.ms` [16]; `az.invert`, `el.invert` [0]; `az.trim` [0°, ±30]; `az.margin` [3°, gap kept before a full turn].
-- Homing: `home.seek` [15], `home.cross` [2] (motor rpm); `home.limit` [365°, search budget]; `home.width` [0 = no check; set it to the measured width after the first homing]; `home.tol` [40%]; `home.boot` [1, home after boot].
+- Homing: `home.seek` [15], `home.cross` [2] (motor rpm); `home.limit` [365°, search budget]; `home.width` [0 = no check; set it to the measured width after the first homing]; `home.tol` [40%]; `home.boot` [1, home after boot; **off = no motor moves at power-up**, which also holds back `track.auto`, because tracking has to home first].
 - Receiver: `tgt.az` [180°], `tgt.dist` [5 m], `tgt.h` [1.5 m] (also set by `target`); `tgt.dia` [0.4 m], `tgt.len` [0.5 m] (cylinder size, used only by the page to judge and draw the beam); `mir.h` [0.87 m, height of the mirror's centre above the underside of the base plate; 0.3 to 5]. **Impossible positions are refused** (`receiverFits()` in `settings.cpp`, same rule in the page): `tgt.h` must be at least half of `tgt.len` (bottom above the ground), and `tgt.dist` at least half of `tgt.dia` + 0.3 m (clear of the mirror). The old `tgt.el` is gone; a unit that had it starts from the default distance and height.
 
 ## Web interface
@@ -263,7 +277,7 @@ Designed 2026-12-25. Mockup at `web/index.html`: open it as a file and it runs o
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/login` (form `u`, `p`) | Check credentials and set the session cookie. |
-| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]` (joint angles now; elevation counts on past 360), `set[az,el]` (where the current move ends), `azm` (azimuth limit), `trim` (north trim), `tgt[az,el]` (receiver direction from the mirror, elevation calculated), `rcv[dist,h,dia,len,mirh]` (metres), `mv` (1 while either motor is moving; the page then polls every 250 ms). |
+| `GET /api/status` | Compact JSON polled every 1 s, and only while the page is visible: `t` (UTC unix time), `tz`, `gps{fix,sat,age}`, `lat`, `lon` (last known, or null), `ts` (mode), `ta` (active source), `st` (state), `msg`, `homed`, `en`, `sun[az,alt]`, `mir[az,el]` (joint angles now; elevation counts on past 360), `set[az,el]` (where the current move ends), `azn`, `azm` (azimuth range; -180 to 180 when not homed), `trim` (north trim), `tgt[az,el]` (receiver direction from the mirror, elevation calculated), `rcv[dist,h,dia,len,mirh]` (metres), `mv` (1 while either motor is moving; the page then polls every 250 ms). |
 | `POST /api/cmd` (form field `c` = one command) | Runs through the shared parser. Returns `{ok,msg}`; `msg` includes the info lines. |
 | `GET /api/config` | All setting keys plus read-only info (lat, lon, sat, hdop, age, ssid, ip, clients, fw, up, heap). |
 
@@ -280,17 +294,19 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 4. **Live position:** the two joint angles in large numerals, base azimuth and mirror elevation (−180..180°), with upright/tilted/tipped over, the azimuth limit, and moving (orange) / holding / motors off / not homed. Polled every 1 s, every 250 ms while a motor moves.
 5. Mode switch: **Receiver** or **Mirror, manual**.
    - Receiver mode: the dial sets the receiver bearing (`target az`); below it are entry rows for distance and height.
-   - Mirror mode: the controls set the **two real joints** (user decision 2026-12-28). The azimuth dial runs from 0 to the cable limit, which is hatched, and stops hard at both ends; it **never wraps through north**. The distance and height rows are replaced by a full-circle tilt dial, a side view with Front, Up, Back and Down, that turns without limit; the mirror turns the same way and as far as the dial did (`jog el`). A typed tilt goes the shortest way (`move el`). An orange stripe warns that this stops tracking. A refused command puts the handle back.
+   - Mirror mode: the controls set the **two real joints** (user decision 2026-12-28). The azimuth dial runs from 0 to the cable limit, which is hatched, and stops hard at both ends; it **never wraps through north**. The distance and height rows are replaced by a full-circle tilt dial, a side view with Front, Up, Back and Down, that turns without limit; the mirror turns the same way and as far as the dial did (`jog el`). A typed tilt goes the shortest way (`move el`). An orange stripe warns that this stops tracking. A refused command puts the handle back. **Not homed**, the controls still work: the dial runs from -180 to 180, the angles are labelled "not homed", and the stripe says to watch the cable.
 6. Dial: 360 one-degree ticks, labels every 30°, N/E/S/W, orange round handle outside the scale = set point, black triangle = actual base angle (manual) or the bearing the glass faces (receiver), centre readout with a 16-point compass name. Also −10/−1/+1/+10 buttons, a number box and arrow keys.
 7. Receiver distance and height (receiver mode only): number box plus −0.1/−0.01/+0.01/+0.1 m buttons each, rounded to 1 cm. Out-of-range values are set to the nearest limit with a message; the limits include the two rules under Setting keys. A line below shows the resulting aim angle from the mirror.
 8. **Home mirror** (big black button) and Start/Stop tracking.
 9. Details list: sun, receiver, time source, homed, motors. Then the last few command replies. Every reply also appears briefly in a strip above the bottom bar (yellow, or orange for a refusal).
 10. Fixed bottom bar, always visible: **Release** (asks to confirm) and **STOP**. The STOP colour follows the state: **orange** = can move (tracking, homing, manual, night, error) or a motor is moving; **black** = stopped or idle (reads "STOPPED" after a stop, even with the motors off; it turns black the moment STOP is tapped); **pale** = motors off while not stopped (released, or parked at night). A sub-label names the state or "motors off".
 
-**Accidental-touch protection** (user request 2026-12-27; `grab()` in `web/index.html`). Keep these rules when changing the controls:
+**Accidental-touch protection** (user request 2026-12-27, reworked 2026-12-29; `grab()` in `web/index.html`). Keep these rules when changing the controls:
 
-- The dials move only by their orange handle, and only after a finger rests on it for 220 ms (a buzz and a larger handle confirm the grab). A mouse grabs at once.
-- Moving more than 9 px before that, a second finger, or a touch within 200 ms of page scrolling cancels the grab. Tapping elsewhere only shows a hint.
+- The dials move only by their orange handle (within 40 px of its centre). It grabs at once on a sideways drag, or after 100 ms in any direction; a buzz and a larger handle confirm it. A mouse grabs at once.
+- A quick up or down flick that starts on the handle (more than 9 px within 100 ms) scrolls the page instead. A second finger, or a touch within 200 ms of page scrolling, is ignored. Tapping or dragging elsewhere on the dial shows a hint.
+- **Don't go back to a long hold that cancels on movement:** the earlier 220 ms version ignored every normal drag, and the user could not turn the dials on their phone.
+- `touchstart` is cancelled when it lands on the handle, so the phone cannot take the gesture for scrolling or a long press.
 - `touch-action: pan-y` lets the page scroll normally over the dials. Once a handle is held, `touchmove` is cancelled so the page stays still.
 - If the browser or phone interrupts a drag (`pointercancel`, app switch), the old value comes back and **nothing is sent**. Values are sent on release only, and only if changed.
 - STOP drops a held handle, so letting go cannot start a new move.
@@ -311,7 +327,7 @@ States (`st`): `IDLE`, `HOMING`, `TRACKING`, `NIGHT`, `MANUAL`, `STOPPED`, `RELE
 
 ## Status
 
-As of 2026-12-25: **firmware v0.1.0 written and compiling** (`arduino-cli`, ESP32 core 3.3.12): 1.08 MB of code (34 % of the 3 MB app partition) and 50 KB of RAM, with no compiler errors or warnings. **Not yet tested on hardware.** The web page (`web/index.html`) runs on simulated data when opened as a file, and on the real API when served by the ESP. The test sketch is mentioned in `HANDOFF.md` but was never saved here, and was not confirmed as compiled or tested on hardware.
+As of 2026-12-25: **firmware v0.1.0 written and compiling** (`arduino-cli`, ESP32 core 3.3.12): 1.08 MB of code (34 % of the 3 MB app partition) and 50 KB of RAM, with no compiler errors or warnings. **On hardware:** the user confirmed on 2026-12-29 that the main firmware runs and turns the motors. Not yet reported as tested: homing with the magnets, sun tracking, and the azimuth cable limits. The web page (`web/index.html`) runs on simulated data when opened as a file, and on the real API when served by the ESP. The test sketch is mentioned in `HANDOFF.md` but was never saved here, and was not confirmed as compiled or tested on hardware.
 
 Lessons from the test phase to carry into new firmware:
 
@@ -320,6 +336,10 @@ Lessons from the test phase to carry into new firmware:
 - Add acceleration ramps; the test sketch started at full speed.
 - Position is open-loop and lost at power-off. Hall-effect homing (see Homing) is the reference method for the real heliostat.
 - USB serial was reported not working and the outcome is unknown. Suggested fix: USB CDC On Boot = Enabled, 115200 baud, line ending Newline.
+
+## Solved: motors hold but do not turn (2026-12-29)
+
+The motors went stiff but did not turn, or only vibrated. **Cause, found by the user: RESET and SLEEP were not joined on the driver.** RESET has no pull-up of its own on the usual A4988 board, so left open it floats and the driver can ignore STEP. With the two pins joined, the main firmware turns the motors. No firmware change was needed. Check this first if a new unit shows the same symptom.
 
 ## Open questions
 
@@ -369,3 +389,12 @@ Resolved questions are recorded in the decision log and in the sections above.
 - 2026-12-28: Receiver is now a cylinder placed by bearing, distance and height instead of a direction angle (user request). User decisions: height = middle of the cylinder, range up to 10 m, metres, cylinder size adjustable in Settings. `tgt.el` and the elevation slider removed; `tgt.dist`, `tgt.h`, `tgt.dia`, `tgt.len`, `mir.h` added. Compiles; checked in simulation and headless Chrome, not on the real unit.
 - 2026-12-28: User reported the receiver drawn below ground for some values. Cause: for steep positions the cylinder was placed at the tower's hidden height. The 3D view now draws everything at true scale in two panels, and impossible receiver positions are refused. Also fixed: number boxes kept showing a rejected value, and the page's limits for acceleration and north trim differed from the firmware's. Checked with 1272 rendered combinations of position, size and camera angle; not on the real unit.
 - 2026-12-28: User sent a photo of the exact Hall module. Corrected the notes: it has no trimmer pot, has separate power and switch LEDs, and its header order is A0, D0, GND, VCC. Pins and firmware unchanged.
+- 2026-12-29: Manual control works without homing (user request). Azimuth is then limited to half a turn either way and stops at its magnet. Compiles; checked in simulation and headless Chrome, not on the real unit.
+- 2026-12-29: Added `firmware/test_elevation/`, a standalone elevation motor test (user request). Compiles; not run on hardware.
+- 2026-12-29: User reports the elevation motor only vibrates with `test_elevation`. The user says the old test-phase sketch (pasted in chat, same pins, 1/16 steps, 20 rpm) used to work. Only relevant difference found: the test left the X driver's pins floating; it now sets up both drivers. **Cause not confirmed**; hardware changed since then is the other suspect.
+- 2026-12-29: Added the `test az` / `test el` motor test to the main firmware and page. Compiles; not run on hardware.
+- 2026-12-29: Motor problem solved by the user: RESET and SLEEP were not joined on the driver. The main firmware now turns the motors. `PINOUT.md` names this as the first thing to check.
+- 2026-12-29: User reported that homing does nothing (STOP shows "motors off") and that the dials don't respond on the phone. Homing: the FastAccelStepper stop described under Homing; reproduced with the real library code on the PC, and the fix checked the same way. "Motors off" showed because only the elevation driver was on. Dials: the hold was too strict (see Accidental-touch protection); the old page failed and the new one passed the same emulated touch drags. Compiles; not yet run on the real unit or phone.
+- 2026-12-29: User reported that STOP after Release said "holding position" while the axes were free. Only the text was wrong; replies now state whether each motor is on (`holdText()`).
+- 2026-12-29: The display UTC offset `tz` stays a manual setting (user decision).
+- 2027-01-02: User reported that the unit still homed at power-up with `home.boot` off. The setting was saved; `track.auto` started homing regardless. `home.boot` off now stops all movement at boot. A setting that cannot be written to flash now answers `ERR` instead of `OK`. Compiles; not yet run on the real unit.

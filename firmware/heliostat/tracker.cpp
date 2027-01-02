@@ -15,6 +15,7 @@ static uint32_t lastTrackMs = 0, lastSunMs = 0;
 static bool trackDue = true;
 static bool freshAim = true;  // first aim after tracking starts: free choice of pose
 static bool sunValid = false;
+static bool azCounted = false;  // azimuth has been homed since power-up or release, so its count still fits the window
 static float sunAzV = 0, sunAltV = 0;
 
 static const char* const STATE_NAMES[] = {"IDLE", "HOMING", "TRACKING", "NIGHT", "MANUAL", "STOPPED", "RELEASED", "ERROR"};
@@ -57,6 +58,17 @@ float azMaxDeg() {
   float gap = cfg.azMargin;
   if (homed[AZ]) gap = max(gap, min(homeWidthDeg[AZ] / 2 + 2, 45.0f));
   return 360.0f - gap;
+}
+// Manual azimuth range. Homed: 0 .. azMaxDeg(). Not homed: half a turn either
+// way from where the count started, or what is left of a window known earlier.
+// If the axis is already outside, it may only turn back.
+void azRange(float& lo, float& hi) {
+  lo = homed[AZ] || azCounted ? 0 : -180;
+  hi = homed[AZ] || azCounted ? azMaxDeg() : 180;
+  if (homed[AZ]) return;
+  float pos = axes[AZ].posDeg();
+  lo = min(lo, pos);
+  hi = max(hi, pos);
 }
 float receiverAlt() { return atan2f(cfg.tgtH - cfg.mirH, cfg.tgtDist) * RAD_TO_DEG; }
 static bool inAzWindow(float a) { return a >= -0.01f && a <= azMaxDeg() + 0.01f; }
@@ -106,9 +118,26 @@ bool jointsForSun(float sunAz, float sunAlt, float& az, float& el, String& why) 
 }
 
 // ---- actions ----
+static int8_t testAxis = -1;  // joint under test, -1 = none
+static int32_t testFrom = 0;
+static void testCancel() {
+  if (testAxis >= 0) axes[testAxis].countPulses(false);
+  testAxis = -1;
+}
+
 static void stopAxes() {
+  testCancel();
+  azMagnetCancel();
   axes[AZ].stopNow();
   axes[EL].stopNow();
+}
+
+// What the motors really do while nothing moves.
+String holdText() {
+  bool a = axes[AZ].enabled(), e = axes[EL].enabled();
+  if (a && e) return "holding position";
+  if (a || e) return String(a ? "azimuth" : "elevation") + " holding, " + (a ? "elevation" : "azimuth") + " motor off";
+  return "motors off, axes turn freely";
 }
 
 void ctrlStop() {
@@ -117,7 +146,7 @@ void ctrlStop() {
   trackAfterHome = false;
   nightParking = false;
   st = ST_STOPPED;
-  msg = axes[AZ].enabled() || axes[EL].enabled() ? "holding position" : "drivers off";
+  msg = holdText();
 }
 
 void ctrlRelease() {
@@ -125,10 +154,14 @@ void ctrlRelease() {
   axes[AZ].disable();
   axes[EL].disable();
   homed[AZ] = homed[EL] = false;
+  // Turned by hand from here on: start counting again.
+  axes[AZ].setZeroHere();
+  axes[EL].setZeroHere();
+  azCounted = false;
   trackAfterHome = false;
   nightParking = false;
   st = ST_RELEASED;
-  msg = "axes free, home needed";
+  msg = "axes free, not homed";
 }
 
 bool ctrlEngage(String& m) {
@@ -184,45 +217,91 @@ void ctrlTrackStop() {
   }
 }
 
-static bool checkAxisReady(uint8_t ax, String& m) {
-  static const char* const N[2] = {"azimuth", "elevation"};
-  if (!homed[ax]) return m = String(N[ax]) + " not homed (send home)", false;
-  if (!axes[ax].enabled()) return m = String(N[ax]) + " driver off (send engage or home)", false;
-  return true;
-}
-
-static void manualMove(uint8_t axis, float deg) {
+// Manual moves work without homing: the angles then count from where the axis
+// stood at power-up or release.
+static void manualMove(uint8_t axis, float deg, float rpm = 0) {
+  testCancel();
+  azMagnetCancel();
   trackAfterHome = false;
   nightParking = false;
-  axes[axis].moveToDeg(deg);
+  for (uint8_t i = 0; i < 2; i++) {
+    if (axes[i].enabled()) continue;
+    homed[i] = false;  // it may have been turned while the driver was off
+    axes[i].enable();
+  }
+  axes[axis].moveToDeg(deg, rpm);
   st = ST_MANUAL;
-  msg = "tracking overridden";
+  msg = homed[AZ] && homed[EL] ? "tracking overridden" : "not homed, angles are not real directions";
 }
 
 static bool azAllowed(float deg, String& m) {
-  if (inAzWindow(deg)) return true;
-  m = "azimuth must stay between 0 and " + String(azMaxDeg(), 0) + " deg (cable limit)";
-  return false;
+  float lo, hi;
+  azRange(lo, hi);
+  if (deg < lo - 0.01f || deg > hi + 0.01f) {
+    m = "azimuth must stay between " + String(lo, 0) + " and " + String(hi, 0) + " deg (cable limit" +
+        (homed[AZ] ? ")" : ", not homed)");
+    return false;
+  }
+  float d = deg - axes[AZ].posDeg();
+  if (!homed[AZ] && azBlock && d * azBlock > 0.01f) {
+    m = String("azimuth is at its magnet, the end of the cable range: turn ") +
+        (azBlock > 0 ? "anticlockwise (-)" : "clockwise (+)") + " or home";
+    return false;
+  }
+  return true;
 }
 
 bool ctrlMove(uint8_t axis, float deg, String& m) {
   if (homeBusy()) return m = "busy homing", false;
-  if (!checkAxisReady(axis, m)) return false;
   if (axis == AZ && !azAllowed(deg, m)) return false;
   manualMove(axis, axis == AZ ? deg : nearestEl(deg));
-  m = String(axis == AZ ? "azimuth to " : "elevation to ") + String(deg, 1) + " deg";
+  m = String(axis == AZ ? "azimuth to " : "elevation to ") + String(deg, 1) + " deg" + (homed[axis] ? "" : " (not homed)");
   return true;
 }
 
 bool ctrlJog(uint8_t axis, float delta, String& m) {
   if (homeBusy()) return m = "busy homing", false;
-  if (!checkAxisReady(axis, m)) return false;
   // Add to the move in progress, so quick repeated jogs are not lost.
   float target = axes[axis].targetDeg() + delta;
   if (axis == AZ && !azAllowed(target, m)) return false;
   manualMove(axis, target);
-  m = String(axis == AZ ? "azimuth " : "elevation ") + (delta < 0 ? "" : "+") + String(delta, 1) + " deg";
+  m = String(axis == AZ ? "azimuth " : "elevation ") + (delta < 0 ? "" : "+") + String(delta, 1) + " deg" +
+      (homed[axis] ? "" : " (not homed)");
   return true;
+}
+
+bool ctrlTest(uint8_t axis, String& m) {
+  if (homeBusy()) return m = "busy homing", false;
+  if (axes[axis].running()) return m = "stop the motor first", false;
+  if (!axes[axis].ok()) return m = "the step generator did not start for this motor", false;
+  float target = axes[axis].posDeg() + 20;
+  if (axis == AZ && !azAllowed(target, m) && !azAllowed(target -= 40, m)) return false;
+  manualMove(axis, target, 5);
+  testAxis = axis;
+  testFrom = axes[axis].posSteps();
+  axes[axis].countPulses(true);
+  msg = m = String("testing ") + (axis == AZ ? "azimuth" : "elevation") + ": the shaft should turn 20 deg in 3 s";
+  return true;
+}
+
+static void testTick() {
+  static uint32_t endedAt = 0;
+  if (testAxis < 0) return;
+  Axis& a = axes[testAxis];
+  if (a.running()) {
+    endedAt = millis();
+    return;
+  }
+  if (millis() - endedAt < 100) return;
+  uint32_t got = a.pulses(), want = labs(a.posSteps() - testFrom);
+  String fault = a.pinFault(), n = testAxis == AZ ? "azimuth" : "elevation";
+  String count = String(got) + " of " + want + " step pulses on GPIO " + a.stepPin();
+  testCancel();
+  if (!want) msg = n + " test: firmware fault, no steps were made";
+  else if (got < want * 0.95f || got > want * 1.05f) msg = n + " test: firmware or pin fault, " + count;
+  else if (fault.length()) msg = n + " test: " + fault;
+  else msg = n + " test: ESP32 is fine, " + count + ". If the shaft did not turn 20 deg, check wiring, current limit and driver";
+  Con.println(msg);
 }
 
 void ctrlRetrack() {
@@ -231,9 +310,12 @@ void ctrlRetrack() {
 
 // ---- state machine ----
 void trackerBegin() {
+  // home.boot off = no motor moves at power-up. Tracking cannot start without
+  // homing, so track.auto then has to wait for the user as well.
   String m;
-  if (cfg.trackAuto) ctrlTrackStart(m);
-  else if (cfg.homeBoot) ctrlHome(true, true, m);
+  if (!cfg.homeBoot) msg = "not homed, home after boot is off";
+  else if (cfg.trackAuto) ctrlTrackStart(m);
+  else ctrlHome(true, true, m);
 }
 
 static void doTrackStep() {
@@ -273,6 +355,11 @@ void trackerTick() {
     sunValid = computeSun(a, b);
     if (sunValid) sunAzV = a, sunAltV = b;
   }
+
+  if (homed[AZ]) azCounted = true;
+  if (azMagnetTripped() && st == ST_MANUAL) msg = "azimuth stopped at its magnet, the end of the cable range";
+
+  testTick();
 
   switch (homeTakeResult()) {
     case HOME_OK:

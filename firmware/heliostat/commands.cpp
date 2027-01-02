@@ -19,6 +19,7 @@ static const char HELP[] =
     "track start | track stop      sun tracking on/off\n"
     "move az <deg> | move el <deg> manual absolute mirror move (overrides tracking)\n"
     "jog az <+-deg> | jog el <+-deg>  manual relative move\n"
+    "test az | test el             turn 20 deg slowly and check the pulses at the ESP32 pin\n"
     "target [az <deg> | dist <m> | h <m>]   receiver: direction, distance, height of its middle\n"
     "sun                           sun position and the mirror pose it needs\n"
     "gps | gps raw on|off          GPS status / raw NMEA echo\n"
@@ -75,12 +76,15 @@ static String receiverText() {
 
 static void cmdStatus(Reply& r) {
   float b, e, sa, sl, ja = axes[AZ].posDeg(), je = axes[EL].posDeg();
+  float azLo, azHi;
+  azRange(azLo, azHi);
   mirrorFacing(ja, je, b, e);
   r.line(String("state   ") + stateName(ctrlState()) + "  (" + ctrlMsg() + ")");
   r.line(String("homed   az ") + (homed[AZ] ? "yes" : "no") + ", el " + (homed[EL] ? "yes" : "no") +
          "   drivers " + (axes[AZ].enabled() ? "on" : "off") + "/" + (axes[EL].enabled() ? "on" : "off"));
-  r.line("joints  azimuth " + f1(ja) + " (0 to " + f1(azMaxDeg()) + ")  elevation " + f1(wrap180(je)));
-  r.line("glass   faces bearing " + f1(b) + "  height " + f1(e));
+  r.line("joints  azimuth " + f1(ja) + " (" + f1(azLo) + " to " + f1(azHi) + ")  elevation " + f1(wrap180(je)));
+  if (homed[AZ] && homed[EL]) r.line("glass   faces bearing " + f1(b) + "  height " + f1(e));
+  else r.line("glass   direction unknown (not homed)");
   r.line("target  " + receiverText());
   if (sunNow(sa, sl)) r.line("sun     azimuth " + f1(sa) + "  altitude " + f1(sl));
   else r.line("sun     unknown (needs time and location)");
@@ -227,7 +231,7 @@ void runCommand(const String& line, bool fromWeb, Reply& r) {
   // Always allowed, even while homing.
   if (is(c, "stop") || c == "!" || is(c, "stopall")) {
     ctrlStop();
-    r.msg = "stopped, holding position";
+    r.msg = "stopped, " + holdText();
     return;
   }
   if (is(c, "release")) {
@@ -239,7 +243,7 @@ void runCommand(const String& line, bool fromWeb, Reply& r) {
   bool serialOnly = is(c, "wifi") || is(c, "web") || (is(c, "factory"));
   if (fromWeb && serialOnly) return r.fail("only over USB serial");
 
-  bool motion = is(c, "home") || is(c, "move") || is(c, "jog") || is(c, "engage") ||
+  bool motion = is(c, "home") || is(c, "move") || is(c, "jog") || is(c, "engage") || is(c, "test") ||
                 (is(c, "track") && n >= 2 && is(t[1], "start"));
   if (motion && homeBusy() && !is(c, "track")) return r.fail("busy homing (send stop to abort)");
 
@@ -262,7 +266,7 @@ void runCommand(const String& line, bool fromWeb, Reply& r) {
       r.msg = m;
     } else if (n >= 2 && is(t[1], "stop")) {
       ctrlTrackStop();
-      r.msg = "tracking stopped, holding";
+      r.msg = "tracking stopped, " + holdText();
     } else {
       r.msg = String(stateName(ctrlState())) + " (" + ctrlMsg() + ")";
     }
@@ -272,6 +276,11 @@ void runCommand(const String& line, bool fromWeb, Reply& r) {
     if (ax < 0 || !toFloat(t[2], v)) return r.fail(String("use: ") + c + " az <deg> | " + c + " el <deg>");
     bool ok = is(c, "move") ? ctrlMove(ax, v, m) : ctrlJog(ax, v, m);
     if (!ok) return r.fail(m);
+    r.msg = m;
+  } else if (is(c, "test")) {
+    int ax = n >= 2 ? axisArg(t[1]) : -1;
+    if (ax < 0) return r.fail("use: test az | test el");
+    if (!ctrlTest(ax, m)) return r.fail(m);
     r.msg = m;
   } else if (is(c, "target")) {
     cmdTarget(t, n, r);
@@ -350,15 +359,17 @@ String statusJson() {
   bool sv = sunNow(sa, sl);
   String lat = g.everFix ? String(g.lat, 6) : String("null");
   String lon = g.everFix ? String(g.lon, 6) : String("null");
+  float azLo, azHi;
+  azRange(azLo, azHi);
   char buf[896];
   snprintf(buf, sizeof buf,
            "{\"t\":%.0f,\"tz\":%g,\"gps\":{\"fix\":%d,\"sat\":%u,\"age\":%.1f},\"ts\":\"%s\",\"ta\":\"%s\","
            "\"st\":\"%s\",\"msg\":\"%s\",\"homed\":%d,\"en\":%d,\"sv\":%d,\"sun\":[%.2f,%.2f],"
-           "\"mir\":[%.2f,%.2f],\"set\":[%.2f,%.2f],\"azm\":%.1f,\"trim\":%g,\"tgt\":[%.1f,%.2f],\"rcv\":[%.3f,%.3f,%.3f,%.3f,%.3f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s,\"mv\":%d}",
+           "\"mir\":[%.2f,%.2f],\"set\":[%.2f,%.2f],\"azn\":%.1f,\"azm\":%.1f,\"trim\":%g,\"tgt\":[%.1f,%.2f],\"rcv\":[%.3f,%.3f,%.3f,%.3f,%.3f],\"unit\":\"%s\",\"lat\":%s,\"lon\":%s,\"mv\":%d}",
            tv ? u : 0.0, cfg.tz, g.fix, (unsigned)g.sats, g.ageS < 0 ? 0 : g.ageS, timeSourceName(cfg.timeSource),
            tv ? src : "NONE", stateName(ctrlState()), jsonEscape(ctrlMsg()).c_str(), homed[AZ] && homed[EL],
            axes[AZ].enabled() && axes[EL].enabled(), sv, sa, sl, axes[AZ].posDeg(),
-           axes[EL].posDeg(), axes[AZ].targetDeg(), axes[EL].targetDeg(), azMaxDeg(), cfg.azTrim, cfg.tgtAz, receiverAlt(),
+           axes[EL].posDeg(), axes[AZ].targetDeg(), axes[EL].targetDeg(), azLo, azHi, cfg.azTrim, cfg.tgtAz, receiverAlt(),
            cfg.tgtDist, cfg.tgtH, cfg.tgtDia, cfg.tgtLen, cfg.mirH,
            jsonEscape(cfg.unitId).c_str(), lat.c_str(), lon.c_str(),
            axes[AZ].running() || axes[EL].running());

@@ -347,38 +347,49 @@ $("#lf").onsubmit=async e=>{
 
 /* ---------- grab handles ----------
    A handle moves only when it is meant to:
-   - the touch must start on the orange handle, and rest there for HOLD ms;
-   - moving first, a second finger, or a touch that lands while the page is still scrolling is ignored;
-   - if the browser takes the gesture away (scroll, call, app switch) the old value returns and nothing is sent.
+   - the touch must start on the orange handle. It grabs after HOLD ms, or at once on a sideways drag;
+   - a quick up or down flick that starts on the handle scrolls the page instead;
+   - a second finger, or a touch that lands while the page is still scrolling, is ignored;
+   - if the browser takes the gesture away (call, app switch) the old value returns and nothing is sent.
+   Cancelling touchstart on the handle keeps the phone's own scrolling and long-press out of the way;
    touch-action:pan-y keeps scrolling native everywhere else on the control. */
-const HOLD=220,SLOP=9;
+const HOLD=100,SLOP=9;
 let lastScroll=-1e9,dropGrab=()=>{};
 addEventListener("scroll",()=>{lastScroll=performance.now()},{passive:true});
+const settled=()=>performance.now()-lastScroll>=200;
 function grab(node,near,start,move,end){
-  let id=null,armed=false,t=0,x0=0,y0=0;
-  const clear=()=>{clearTimeout(t);id=null;armed=false;drag=false;node.classList.remove("press","held")};
+  let id=null,on=false,armed=false,flick=false,t=0,x0=0,y0=0,yl=0,arm=()=>{};
+  const clear=()=>{clearTimeout(t);id=null;armed=flick=drag=false;node.classList.remove("press","held")};
   const cancel=()=>{const a=armed;clear();if(a)end(false)};
+  const hint=()=>toast("Drag the orange handle to turn it");
+  node.addEventListener("touchstart",e=>{if(e.touches.length===1&&e.cancelable&&settled()&&near(e.touches[0]))e.preventDefault()},{passive:false});
   node.addEventListener("pointerdown",e=>{
     if(id!==null)return cancel();
     if(e.button||!e.isPrimary)return;
-    const mouse=e.pointerType==="mouse",on=near(e);
-    if(!on&&mouse||performance.now()-lastScroll<200)return;
-    id=e.pointerId;x0=e.clientX;y0=e.clientY;
+    const mouse=e.pointerType==="mouse";on=near(e);
+    if(!on&&mouse||!mouse&&!settled())return;
+    id=e.pointerId;x0=e.clientX;y0=yl=e.clientY;
     if(!on)return;
-    const arm=()=>{
-      armed=drag=true;dropGrab=cancel;try{node.setPointerCapture(id)}catch(x){}
+    arm=()=>{
+      clearTimeout(t);armed=drag=true;dropGrab=cancel;try{node.setPointerCapture(id)}catch(x){}
       node.classList.remove("press");node.classList.add("held");hap("set");start(e);
     };
     if(mouse)arm();else{node.classList.add("press");t=setTimeout(arm,HOLD)}
   });
   node.addEventListener("pointermove",e=>{
     if(e.pointerId!==id)return;
-    if(armed)move(e);else if(Math.hypot(e.clientX-x0,e.clientY-y0)>SLOP)clear();
+    if(flick){scrollBy(0,yl-e.clientY);yl=e.clientY;return}
+    if(armed)return move(e);
+    const dx=Math.abs(e.clientX-x0),dy=Math.abs(e.clientY-y0);
+    if(Math.hypot(dx,dy)<=SLOP)return;
+    if(!on){clear();if(dx>dy)hint()}
+    else if(dx>=dy){arm();move(e)}
+    else{clearTimeout(t);node.classList.remove("press");flick=true}
   });
   node.addEventListener("pointerup",e=>{
     if(e.pointerId!==id)return;
-    const a=armed;clear();
-    if(a)end(true);else toast("Hold the orange handle, then move it");
+    const a=armed,f=flick;clear();
+    if(a)end(true);else if(!f)hint();
   });
   node.addEventListener("pointercancel",e=>{if(e.pointerId===id)cancel()});
   node.addEventListener("touchmove",e=>{if(armed&&e.cancelable)e.preventDefault()},{passive:false});
@@ -419,7 +430,7 @@ function mkDial(node,scr,card,get,start,turn,end){
 <circle class="hub" cx="180" cy="180" r="58"/><text class="dv" x="183" y="174"></text><text class="dc" x="180" y="207"></text>`;
   const polar=e=>{const r=node.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2;return{a:Math.atan2(dx,-dy)/D2R,dx,dy,k:r.width/360}};
   grab(node,
-    e=>{const p=polar(e),R=KR*p.k,A=scr(get())*D2R;return Math.hypot(p.dx-R*Math.sin(A),p.dy+R*Math.cos(A))<=32},
+    e=>{const p=polar(e),R=KR*p.k,A=scr(get())*D2R;return Math.hypot(p.dx-R*Math.sin(A),p.dy+R*Math.cos(A))<=40},
     e=>{a0=polar(e).a;start()},
     e=>{const a=polar(e).a,d=wrap180(a-a0);a0=a;turn(d*(scr(1)-scr(0)))},end);
   return{
@@ -429,9 +440,9 @@ function mkDial(node,scr,card,get,start,turn,end){
   };
 }
 /* Manual mode sets the two joints. Azimuth (the base) runs from 0 to the cable limit and never wraps
-   through north. Elevation (the mirror) has no limit: elV counts on through full turns. */
-const azMax=()=>S&&S.azm||357;
-function clampAz(v){v=Math.round(v);return mode==="M"?Math.min(Math.floor(azMax()),Math.max(0,v)):((v%360)+360)%360}
+   through north. Before homing, it counts from where the axis stood and may go half a turn either way. Elevation (the mirror) has no limit: elV counts on through full turns. */
+const azMax=()=>S&&S.azm||357,azMin=()=>S&&S.azn||0;
+function clampAz(v){v=Math.round(v);return mode==="M"?Math.min(Math.floor(azMax()),Math.max(Math.ceil(azMin()),v)):((v%360)+360)%360}
 // Joint angles -> where the glass faces [bearing, height above the horizon].
 const face=(a,e)=>[((a+(S&&S.trim||0)+(Math.cos(e*D2R)<0?180:0))%360+360)%360,Math.asin(Math.sin(e*D2R))/D2R];
 const tiltName=e=>{const w=Math.abs(wrap180(e));return w<.5?"upright":w>179.5?"upright, reversed":w>90.5?"tipped over":Math.abs(w-90)<=.5?(wrap180(e)>0?"flat, glass up":"flat, glass down"):wrap180(e)>0?"tilted up":"tilted down"};
@@ -440,7 +451,7 @@ let az0=0,azC=0;
 const azD=mkDial(dl,v=>v,["N","E","S","W"],()=>azV,()=>{az0=azC=azV},d=>{azC+=d;setAz(azC)},
   ok=>{if(!ok){azV=az0;drawAz()}else if(azV!==az0){hap("set");sendAz()}});
 function drawAz(){
-  azD.set(azV,azV+"\u00b0",mode==="M"?"faces "+dir(face(azV,elV)[0]):dir(azV));
+  azD.set(azV,azV+"\u00b0",mode==="M"?isKnown()?"faces "+dir(face(azV,elV)[0]):"not homed":dir(azV));
   dl.setAttribute("aria-valuenow",azV);
   if(document.activeElement!==$("#azIn"))$("#azIn").value=azV;
   touch3();
@@ -680,16 +691,20 @@ gl_Position=M*vec4(q,1.);k=mix(c*(.76+.26*dot(m,L)),K.rgb,K.a);}`);
 let zoneAt=0;
 // Black pointers: the real joints in manual mode, the direction the glass faces in receiver mode.
 function marks(){
-  if(!S)return;const k=isKnown(),M=mode==="M",z=M?azMax():360;
-  azD.now(k?(M?S.mir[0]:face(...S.mir)[0]):null);elD.now(k?S.mir[1]:null);
+  if(!S)return;const k=isKnown(),c=counted(),M=mode==="M",z=M&&azMin()>=0?azMax():360;
+  azD.now(M?c?S.mir[0]:null:k?face(...S.mir)[0]:null);elD.now(c?S.mir[1]:null);
+  $("#fzl").hidden=z>=360;
+  $("#ovr").textContent=k||S.st==="HOMING"?"Moving the mirror here stops tracking":"Not homed: angles count from where the motors started. Watch the cable.";
   if(z!==zoneAt){zoneAt=z;azD.zone(z<360?sector(z,360,114,130):"")}
 }
-const isKnown=()=>!!S&&(!!S.homed||S.st==="MANUAL"||S.st==="TRACKING");
+const isKnown=()=>!!S&&(!!S.homed||S.st==="TRACKING");
+// Without homing the angles are only a count from the start, but still useful for moving by hand.
+const counted=()=>isKnown()||!!S&&!!S.en&&S.st!=="HOMING";
 function setMode(m){
   mode=m;hold=0;
   $("#mR").classList.toggle("on",m==="R");$("#mM").classList.toggle("on",m==="M");
   const M=m==="M";
-  $("#ovr").hidden=$("#fzl").hidden=!M;$("#ctlM").hidden=!M;$("#ctlR").hidden=M;
+  $("#ovr").hidden=!M;$("#fzl").hidden=true;$("#ctlM").hidden=!M;$("#ctlR").hidden=M;
   $("#azT").textContent=M?"Turn the base":"Receiver direction";
   $("#nowL").textContent=M?"Base now":"Glass now";
   zoneAt=0;marks();
@@ -707,7 +722,7 @@ function sync(force){
 }
 const name=s=>s[0]+s.slice(1).toLowerCase();
 function render(){
-  const g=S.gps,known=isKnown(),mv=!!S.mv;
+  const g=S.gps,known=isKnown(),cnt=counted(),mv=!!S.mv;
   $("#gps").textContent=g.fix?"Locked":"No fix";
   $("#gpsd").textContent=g.fix?`${g.sat} satellites, ${f1(g.age)} s ago`:`${g.sat} satellites, searching`;
   $("#gpsc").classList.toggle("alarm",!g.fix);
@@ -721,8 +736,8 @@ function render(){
   $("#band").classList.toggle("warn",/MANUAL|RELEASED|ERROR|STOPPED/.test(S.st));
   if(S.unit)$("#unit").textContent="Unit "+S.unit;
   const sub=mv?"moving":!S.en?"motors off":!known?"not homed":"holding",e=wrap180(S.mir[1]);
-  $("#pAz").textContent=known?f1(S.mir[0])+"\u00b0":"\u2013";
-  $("#pEl").textContent=known?f1(e)+"\u00b0":"\u2013";
+  $("#pAz").textContent=cnt?f1(S.mir[0])+"\u00b0":"\u2013";
+  $("#pEl").textContent=cnt?f1(e)+"\u00b0":"\u2013";
   $("#pAzN").textContent=sub+(known&&!mv?`, limit ${Math.floor(azMax())}\u00b0`:"");
   $("#pElN").textContent=(known?tiltName(e):sub);
   $("#pAzN").classList.toggle("mv",mv);$("#pElN").classList.toggle("mv",mv);$("#sky").classList.toggle("night",!!S.sv&&S.sun[1]<0);
@@ -760,16 +775,16 @@ $("#home").onclick=()=>cmd("home");
 $("#trk").onclick=()=>cmd(/Stop/.test($("#trk").textContent)?"track stop":"track start");
 // STOP also drops a handle that is being held, so letting go cannot start a new move.
 $("#stop").onclick=()=>{dropGrab();hold=0;paintStop(true,false,true,S&&!S.en?"motors off":"holding");cmd("stop")};
-$("#rel").onclick=async()=>{if(await ask("Release the motors?","Both axes will turn freely by hand. The mirror must be homed again before it can track.","Release","Cancel"))cmd("release")};
+$("#rel").onclick=async()=>{if(await ask("Release the motors?","Both axes will turn freely by hand. Home the mirror again before tracking. Manual moves switch the motors back on.","Release","Cancel"))cmd("release")};
 
 /* ---------- settings ---------- */
 // [key,label,type,unit|options,min,max]  types: n number, b on/off, s select, r read-only, a action, t RTC entry, x note
 const SCH=[
-["Tracking",[["track.interval","Re-aim interval","n","s",2,600],["track.minalt","Go home below sun altitude","n","\u00b0",-5,30],["track.hyst","Night hysteresis","n","\u00b0",0,10],["track.auto","Start tracking after boot","b"]]],
+["Tracking",[["track.interval","Re-aim interval","n","s",2,600],["track.minalt","Go home below sun altitude","n","\u00b0",-5,30],["track.hyst","Night hysteresis","n","\u00b0",0,10],["track.auto","Start tracking after boot (needs Home after boot)","b"]]],
 ["Time",[["time.source","Time source","s",["both","gps","rtc"]],["rtc.auto","Set RTC on every GPS lock","b"],["tz","Display offset from UTC","n","h",-12,14],["rtc sync","Set RTC from GPS now","a"],["rtc phone","Set RTC from this phone","a"],["rtc set","Set RTC manually (UTC)","t"]]],
-["Motion",[["az.speed","Azimuth speed","n","rpm",1,90],["el.speed","Elevation speed","n","rpm",1,90],["az.accel","Azimuth acceleration","n","rpm/s",1,600],["el.accel","Elevation acceleration","n","rpm/s",1,600],["az.ms","Azimuth microstep","s",[1,2,4,8,16]],["el.ms","Elevation microstep","s",[1,2,4,8,16]],["az.invert","Invert azimuth","b"],["el.invert","Invert elevation","b"],["az.trim","North trim","n","\u00b0",-30,30],["az.margin","Cable end margin","n","\u00b0",1,20]]],
+["Motion",[["az.speed","Azimuth speed","n","rpm",1,90],["el.speed","Elevation speed","n","rpm",1,90],["az.accel","Azimuth acceleration","n","rpm/s",1,600],["el.accel","Elevation acceleration","n","rpm/s",1,600],["az.ms","Azimuth microstep","s",[1,2,4,8,16]],["el.ms","Elevation microstep","s",[1,2,4,8,16]],["az.invert","Invert azimuth","b"],["el.invert","Invert elevation","b"],["az.trim","North trim","n","\u00b0",-30,30],["az.margin","Cable end margin","n","\u00b0",1,20],["test az","Test azimuth motor (turns 20\u00b0)","a"],["test el","Test elevation motor (turns 20\u00b0)","a"]]],
 ["Receiver",[["tgt.dia","Cylinder diameter","n","m",.05,3],["tgt.len","Cylinder height","n","m",.05,3],["mir.h","Height of the mirror's centre","n","m",.3,5],["","Direction, distance and height of the receiver are on the main page.","x"]]],
-["Homing",[["home.seek","Seek speed","n","rpm",1,60],["home.cross","Crossing speed","n","rpm",0.5,20],["home.limit","Search limit","n","\u00b0",10,370],["home.width","Expected magnet width (0 = no check)","n","\u00b0",0,30],["home.tol","Width tolerance","n","%",5,100],["home.boot","Home after boot","b"],["width.el","Measured width, elevation","r"],["width.az","Measured width, azimuth","r"]]],
+["Homing",[["home.seek","Seek speed","n","rpm",1,60],["home.cross","Crossing speed","n","rpm",0.5,20],["home.limit","Search limit","n","\u00b0",10,370],["home.width","Expected magnet width (0 = no check)","n","\u00b0",0,30],["home.tol","Width tolerance","n","%",5,100],["home.boot","Home after boot (off = nothing moves at power-up)","b"],["width.el","Measured width, elevation","r"],["width.az","Measured width, azimuth","r"]]],
 ["Location",[["lat","Latitude","r"],["lon","Longitude","r"],["sat","Satellites","r"],["hdop","HDOP","r"],["age","Fix age","r"]]],
 ["Network",[["ssid","Hotspot name","r"],["ip","Address","r"],["clients","Connected devices","r"],["","Hotspot and web login details can only be changed over USB serial.","x"]]],
 ["System",[["ui.haptics","Haptic feedback (this phone)","b"],["ui.haptest","Test haptics","a"],["unit.id","Unit ID","r"],["fw","Firmware","r"],["up","Uptime","r"],["heap","Free memory","r"],["reboot","Reboot controller","a"]]]
@@ -795,6 +810,7 @@ $("#sf").onclick=async e=>{
   if(k&&t.classList.contains("tog"))return setKey(k,t.classList.contains("on")?0:1);
   if(!a)return;
   if(a==="reboot"&&!await ask("Reboot the controller?","The motors stop, and the mirror must be homed again.","Reboot","Cancel"))return;
+  if(a.startsWith("test "))closeSet();  // the result appears in the state band
   if(a==="rtc phone"){const s=new Date().toISOString();return cmd(`rtc set ${s.slice(0,10)} ${s.slice(11,19)}`)}
   if(a==="rtc set"){const m=$("#rtcIn").value.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/);if(!m||+m[4]>23)return toast("Use 24-hour UTC: YYYY-MM-DD HH:MM:SS",true);return cmd(`rtc set ${m[1]}-${p2(m[2])}-${p2(m[3])} ${p2(m[4])}:${m[5]}:${m[6]||"00"}`)}
   cmd(a);
@@ -820,6 +836,7 @@ function mockInit(){
     ssid:"CSP-505",ip:"192.168.4.1",clients:"1",fw:"0.1.0-mock",lat:"23.5000\u00b0 N",lon:"90.0000\u00b0 E",sat:"9",hdop:"0.9",age:"0.6 s"}};
 }
 // Same pose choice as jointsForSun() in tracker.cpp.
+const mLo=()=>mk.homed?0:Math.min(-180,mk.pos[0]),mHi=()=>mk.homed?mMax():Math.max(180,mk.pos[0]);
 const near360=(v,c)=>v+360*Math.round((c-v)/360),mMax=()=>360-mk.cfg["az.margin"];
 function solve(s,t){
   const a=vec(...s),b=vec(...t),[az,alt]=sph(a.map((x,i)=>x+b[i])),p=mk.pos,cur=mk.aim||p;
@@ -846,21 +863,22 @@ function mock(path,body){
     if(mk.st!=="STOPPED"&&mk.st!=="RELEASED")for(const i of[0,1]){const d=goal[i]-mk.pos[i];if(Math.abs(d)>0.05){mv=1;mk.pos[i]+=Math.sign(d)*Math.min(Math.abs(d),window.mockStep||6)}}
     const mir=[...mk.pos];
     return Promise.resolve({t,tz:c.tz,sv:1,unit:c["unit.id"],lat:23.5,lon:90.0,gps:{fix:1,sat:9,age:0.6},ts:c["time.source"],ta:"GPS",st:mk.st,
-      msg:{TRACKING:`every ${c["track.interval"]} s`,NIGHT:"sun below limit",HOMING:"finding magnet",MANUAL:"tracking overridden",RELEASED:"axes free \u00b7 home needed"}[mk.st]||"",
-      homed:mk.homed,en:mk.en,mv,sun,mir,set:[...goal],azm:mMax(),trim:c["az.trim"],tgt:mk.tgt,rcv:["dist","h","dia","len"].map(k=>c["tgt."+k]).concat(c["mir.h"])});
+      msg:{TRACKING:`every ${c["track.interval"]} s`,NIGHT:"sun below limit",HOMING:"finding magnet",MANUAL:mk.homed?"tracking overridden":"not homed, angles are not real directions",RELEASED:"axes free, not homed"}[mk.st]||"",
+      homed:mk.homed,en:mk.en,mv,sun,mir,set:[...goal],azn:mLo(),azm:mHi(),trim:c["az.trim"],tgt:mk.tgt,rcv:["dist","h","dia","len"].map(k=>c["tgt."+k]).concat(c["mir.h"])});
   }
   const w=String(body instanceof URLSearchParams?body.get("c"):body).trim().split(/\s+/),ok=m=>Promise.resolve({ok:true,msg:m}),no=m=>Promise.resolve({ok:false,msg:m});
   const need=()=>!mk.homed||!mk.en;
   switch(w[0]){
     case"home":mk.en=1;mk.st="HOMING";mk.homed=0;mk.homeAt=t+3;return ok("homing: elevation, then azimuth");
-    case"stop":mk.man=[...mk.pos];mk.homeAt=0;mk.st="STOPPED";return ok("all motion stopped, holding");
-    case"release":mk.homeAt=0;mk.st="RELEASED";mk.en=0;mk.homed=0;return ok("drivers off, axes free");
+    case"stop":mk.man=[...mk.pos];mk.homeAt=0;mk.st="STOPPED";return ok(mk.en?"stopped, holding position":"stopped, motors off, axes turn freely");
+    case"release":mk.homeAt=0;mk.st="RELEASED";mk.en=0;mk.homed=0;mk.pos=[0,0];mk.man=[0,0];return ok("drivers off, axes free");
     case"track":if(w[1]==="start"){if(mk.st==="TRACKING"||mk.st==="NIGHT")return ok("already tracking");if(need())return no("not homed \u2014 send home first");mk.st="TRACKING";return ok("tracking")}
       if(w[1]==="stop"){mk.man=[...mk.pos];mk.st="IDLE";return ok("tracking stopped, holding")}break;
     case"target":{const e=mockFit("tgt."+w[1],+w[2]);if(e)return no(e)}w[1]==="az"?mk.tgt[0]=+w[2]:c["tgt."+w[1]]=+w[2];return ok(`receiver bearing ${mk.tgt[0]}, ${c["tgt.dist"]} m away, ${c["tgt.h"]} m high`);
-    case"move":case"jog":{if(need())return no("not homed \u2014 send home first");const i=w[1]==="az"?0:1,m=[...(mk.aim||mk.pos)],v=+w[2];
-      m[i]=w[0]==="jog"?m[i]+v:i?near360(v,mk.pos[1]):v;if(!i&&(m[0]<0||m[0]>mMax()))return no(`azimuth must stay between 0 and ${mMax()} deg (cable limit)`);
-      mk.man=mk.aim=m;mk.st="MANUAL";return ok(`${i?"elevation":"azimuth"} ${w[0]==="jog"?(v<0?"":"+")+v:"to "+v} deg`)}
+    case"move":case"jog":{if(mk.st==="HOMING")return no("busy homing (send stop to abort)");const i=w[1]==="az"?0:1,m=[...(mk.aim||mk.pos)],v=+w[2];
+      m[i]=w[0]==="jog"?m[i]+v:i?near360(v,mk.pos[1]):v;if(!i&&(m[0]<mLo()||m[0]>mHi()))return no(`azimuth must stay between ${mLo()} and ${mHi()} deg (cable limit)`);
+      if(!mk.en){mk.homed=0;mk.en=1}mk.man=mk.aim=m;mk.st="MANUAL";return ok(`${i?"elevation":"azimuth"} ${w[0]==="jog"?(v<0?"":"+")+v:"to "+v} deg`)}
+    case"test":{const i=w[1]==="az"?0:1;mk.man=mk.aim=mk.pos.map((v,k)=>k===i?v+20:v);mk.en=1;mk.st="MANUAL";return ok("testing: the shaft should turn 20 deg in 3 s")}
     case"set":{const e=mockFit(w[1],+w[2]);if(e)return no(e)}if(w[1]in c){c[w[1]]=isNaN(w[2])?w[2]:+w[2];return ok(`${w[1]} = ${w[2]}`)}return no("unknown key");
     case"rtc":return w[1]==="sync"?ok("RTC set from GPS"):w[1]==="set"?ok(`RTC = ${w[2]} ${w[3]} UTC`):no("usage: rtc sync | rtc set");
     case"reboot":mockInit();return ok("rebooting");

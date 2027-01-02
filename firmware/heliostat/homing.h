@@ -17,3 +17,10 @@ HomeResult homeTakeResult();  // returns the finished result once, then HOME_NON
 extern bool homed[2];
 extern float homeWidthDeg[2];  // measured magnet width from the last homing
 extern String homeMsg;         // progress text, or the error after a failure
+
+// Azimuth and its magnet. The magnet sits at both ends of the cable window (0
+// and a full turn), so reaching it means "go no further this way".
+extern int8_t azBlock;         // direction (+1 / -1) not to turn in, 0 = free
+void azMagnetTick();           // call after homeTick(); stops an unhomed azimuth on the magnet
+bool azMagnetTripped();        // true once after such a stop
+void azMagnetCancel();         // a new command or stop replaces the automatic back-off

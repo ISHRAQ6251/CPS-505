@@ -127,6 +127,7 @@ static bool receiverFits(const void* p, float v, String& err) {
 bool settingsSet(const String& key, const String& value, String& err) {
   const KeyDef* k = findKey(key);
   if (!k) return err = "unknown key '" + key + "' (try: config)", false;
+  size_t saved = 0;  // bytes written to flash, 0 = failed
   switch (k->type) {
     case K_FLOAT: {
       char* end;
@@ -135,21 +136,21 @@ bool settingsSet(const String& key, const String& value, String& err) {
       if (!(v >= k->mn && v <= k->mx)) return err = "out of range " + fmtNum(k->mn) + ".." + fmtNum(k->mx), false;
       if (!receiverFits(k->ptr, v, err)) return false;
       *(float*)k->ptr = v;
-      prefs.putFloat(k->key, v);
+      saved = prefs.putFloat(k->key, v);
       break;
     }
     case K_BOOL: {
       bool b;
       if (!parseBool(value, b)) return err = "use on or off", false;
       *(bool*)k->ptr = b;
-      prefs.putBool(k->key, b);
+      saved = prefs.putBool(k->key, b);
       break;
     }
     case K_MS: {
       int v = value.toInt();
       if (v != 1 && v != 2 && v != 4 && v != 8 && v != 16) return err = "must be 1, 2, 4, 8 or 16", false;
       *(uint8_t*)k->ptr = v;
-      prefs.putUChar(k->key, v);
+      saved = prefs.putUChar(k->key, v);
       break;
     }
     case K_SRC: {
@@ -158,16 +159,17 @@ bool settingsSet(const String& key, const String& value, String& err) {
         if (value.equalsIgnoreCase(SRC_NAMES[i])) v = i;
       if (v < 0) return err = "use both, gps or rtc", false;
       *(uint8_t*)k->ptr = v;
-      prefs.putUChar(k->key, v);
+      saved = prefs.putUChar(k->key, v);
       break;
     }
     case K_ID: {
       if (!value.length() || value.length() > 8) return err = "1 to 8 characters", false;
       strlcpy((char*)k->ptr, value.c_str(), sizeof(cfg.unitId));
-      prefs.putString(k->key, value);
+      saved = prefs.putString(k->key, value);
       break;
     }
   }
+  if (!saved) return err = "changed until restart only: saving to flash failed", false;
   return true;
 }
 

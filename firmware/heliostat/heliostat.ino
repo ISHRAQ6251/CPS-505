@@ -107,6 +107,7 @@ void loop() {
     timeTick();
     hallTick();
     homeTick();
+    azMagnetTick();
     trackerTick();
   }
   commandsTick();

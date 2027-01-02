@@ -33,6 +33,12 @@ class Axis {
   // Microstep and direction changes are only applied while stopped.
   void applyConfig();
   uint8_t microstep() const { return ms_; }
+  // Motor test: count the pulses really present on the STEP pin, and compare
+  // the EN and MS pins with what they should be. Returns "" or the first fault.
+  void countPulses(bool on);
+  uint32_t pulses() const;
+  String pinFault() const;
+  uint8_t stepPin() const;
   bool ok() const { return s_ != nullptr; }
 
  private:

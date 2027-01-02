@@ -1,8 +1,10 @@
 #include "motion.h"
 #include "settings.h"
 #include "app.h"
+#include <driver/gpio.h>
 
 static FastAccelStepperEngine engine;
+static constexpr float RUN_DEG = 1000;  // "continuous" run, longer than any homing search
 Axis axes[2];
 
 struct AxisPins {
@@ -89,7 +91,10 @@ bool Axis::run(int dir, float rpm) {
   if (!s_ || !en_) return false;
   setSpeed(rpm);
   aimed_ = false;
-  return (dir > 0 ? s_->runForward() : s_->runBackward()) == MOVE_OK;
+  // Not runForward()/runBackward(): after a forceStop() FastAccelStepper 2.0.2
+  // cancels those at once. A move to a far target clears the stop. Every caller
+  // stops it well before the end.
+  return s_->moveTo(s_->getCurrentPosition() + (dir > 0 ? 1 : -1) * degToSteps(RUN_DEG)) == MOVE_OK;
 }
 
 void Axis::stopSoft() {
@@ -98,7 +103,8 @@ void Axis::stopSoft() {
 }
 void Axis::stopNow() {
   aimed_ = false;
-  if (s_) s_->forceStop();
+  // On an idle motor forceStop() would stay pending and cancel a later move.
+  if (s_ && s_->isRampGeneratorActive()) s_->forceStop();
 }
 bool Axis::running() const { return s_ && s_->isRunning(); }
 
@@ -107,12 +113,36 @@ void Axis::enable() {
   en_ = true;
 }
 void Axis::disable() {
-  aimed_ = false;
-  if (s_) {
-    s_->forceStop();
-    s_->disableOutputs();
-  }
+  stopNow();
+  if (s_) s_->disableOutputs();
   en_ = false;
+}
+
+// ---- motor test ----
+static volatile uint32_t pulseCount[2] = {0, 0};
+static void ARDUINO_ISR_ATTR onStepEdge(void* n) { *(volatile uint32_t*)n = *(volatile uint32_t*)n + 1; }
+
+void Axis::countPulses(bool on) {
+  uint8_t pin = PINS[idx_].step;
+  if (!on) return detachInterrupt(pin);
+  pulseCount[idx_] = 0;
+  gpio_input_enable((gpio_num_t)pin);  // read the pad back; the pulse output is untouched
+  attachInterruptArg(pin, onStepEdge, (void*)&pulseCount[idx_], RISING);
+}
+uint32_t Axis::pulses() const { return pulseCount[idx_]; }
+uint8_t Axis::stepPin() const { return PINS[idx_].step; }
+
+String Axis::pinFault() const {
+  const AxisPins& p = PINS[idx_];
+  const uint8_t pin[4] = {p.en, p.ms1, p.ms2, p.ms3};
+  const bool want[4] = {!en_, ms_ == 2 || ms_ == 8 || ms_ == 16, ms_ == 4 || ms_ == 8 || ms_ == 16, ms_ == 16};
+  static const char* const NAME[4] = {"EN", "MS1", "MS2", "MS3"};
+  for (uint8_t i = 0; i < 4; i++) {
+    gpio_input_enable((gpio_num_t)pin[i]);
+    if ((digitalRead(pin[i]) == HIGH) != want[i])
+      return String(NAME[i]) + " (GPIO " + pin[i] + ") is " + (want[i] ? "LOW, should be HIGH" : "HIGH, should be LOW");
+  }
+  return "";
 }
 
 void Axis::setZeroHere(int32_t offsetSteps) {

@@ -169,7 +169,7 @@ Both drivers are wired the same way; only the GPIO numbers differ. The drawings 
 | MS1 | GPIO 7 | GPIO 11 | Microstep size |
 | MS2 | GPIO 15 | GPIO 12 | Microstep size |
 | MS3 | GPIO 16 | GPIO 13 | Microstep size |
-| RESET + SLEEP | 3.3 V | 3.3 V | Join the two pins, then connect to 3.3 V |
+| RESET + SLEEP | 3.3 V | 3.3 V | Join the two pins, then connect to 3.3 V. **If you skip this, the motor goes stiff but doesn't turn** |
 | VDD | 3.3 V | 3.3 V | Logic power. **3.3 V, not 5 V** |
 | VMOT | +12 V | +12 V | Motor power |
 | GND (both) | GND | GND | One for the motor, one for logic |
@@ -301,7 +301,8 @@ Then test one part at a time over USB serial (115200 baud, line ending Newline):
 
 | What happens | Check |
 |---|---|
-| Motor vibrates but doesn't turn | Coil pairs are mixed up, or the current limit is too low |
+| Motor vibrates but doesn't turn | RESET and SLEEP not joined, coil pairs are mixed up, or the current limit is too low |
+| Motor goes stiff but doesn't turn | **First check that RESET and SLEEP are joined and on 3.3 V.** Then run the motor test in **Settings → Motion**. If it says the ESP32 is fine, check the STEP wire, coil pairs and current limit |
 | Motor turns the wrong way | Swap the two wires of one coil, or use Invert in Settings |
 | Motor doesn't move at all | 12 V, EN wire, RESET and SLEEP on 3.3 V, common ground |
 | Driver gets very hot | Lower the current limit, add a heatsink |
